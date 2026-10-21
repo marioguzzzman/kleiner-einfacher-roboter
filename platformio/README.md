@@ -263,9 +263,12 @@ platformio/
 │   ├── espnow_protocol.h   ESP-NOW packet layout
 │   ├── uwb_protocol.h      UWB frame layout + function codes (from upstream)
 │   └── uwb_dw3000.h        includes the vendored library without its header warnings
+├── docs/
+│   └── DW3000_API.md       generated driver API reference (functions, descriptions, usage)
 ├── lib/Dw3000/             vendored upstream library (see UPSTREAM.md)
 ├── scripts/
-│   └── port_by_serial.py   upload port lookup by USB serial number
+│   ├── port_by_serial.py   upload port lookup by USB serial number
+│   └── gen_dw3000_api_md.py  regenerates docs/DW3000_API.md from the driver headers
 └── src/
     ├── common/             uwb_radio.*: shared DW3000 init/config
     ├── anchor/main.cpp     ported anchor
@@ -393,12 +396,20 @@ The COM port is only informational, because it depends on the PC and the USB soc
 - **Uploads:** close serial monitors first. Closing the VS Code terminal *panel* isn't
   enough; a `pio device monitor` process can survive and keep the port. Kill the terminal,
   or end the process in Task Manager.
+- **DW3000 API reference:** [docs/DW3000_API.md](docs/DW3000_API.md) lists every driver
+  function with signature, short description, parameters, and whether we use it. It is
+  generated from the doc comments of the vendored *DW3000 C0 Device Driver 04.00.00* by
+  `scripts/gen_dw3000_api_md.py`, so it matches the code we run. Registers are in `dw3000_regs.h`, plus the DW3000 User Manual and
+  datasheet on Qorvo's DW3110/DW3120 product pages. Qorvo's old "DWS3000 Software and
+  API Guide" package is no longer on its website. The current DW3_QM33 SDK is for newer
+  chips and drivers.
 - **Git:** work lives on the branch `uwb-dw3000-platformio`, which isn't merged to `main` yet.
 
 ### Log
 
 | Date | Entry |
 |------|-------|
+| 2026-10-21 | Added [docs/DW3000_API.md](docs/DW3000_API.md), generated from the driver headers: 195 functions + 18 macros, 29 used by us, 5 declared but not implemented (checked against the `.cpp` files). Qorvo's own API guide is no longer downloadable. |
 | 2026-10-21 | **Chain verified on hardware.** Flashed `anchor_1` and `tag_1`. Captured all three serial ports for 20 s after a simultaneous reset. Anchor: `# anchor 1 (0xA0) master ready` plus a report line per cycle. Tag: `# ESP-NOW up …`, `# tag 1 ready, 1 anchors`, then 11 results, one every 1.40 s, all `"ok":true`, 0.03–0.15 m (boards lying next to each other; uncalibrated). Display node received **11/11** results, 1–13 ms after the tag. Both DW3000 boards print `XTRIM OTP READ FAIL` (default crystal trim). The tag prints `# beacon lost` every 3 cycles (upstream re-sync behaviour, no lost cycles). The earlier upload failures were leftover `pio device monitor` processes holding COM12/COM14. |
 | 2026-10-21 | **New layout: 1 anchor + DW3000 tag + DWM1000 display node over ESP-NOW.** `02E4BC12` moved from `anchor_2` to `tag_1`. `tag_display` was replaced by `display_node`. `anchor_2` is reserved (`UNASSIGNED`), and `UWB_NUM_ANCHORS` = 1. All default envs build with no warnings from our code. Flashed `display_node`: it boots, ESP-NOW is up, no OLED error. `anchor_1` / `tag_1` upload blocked because COM12/COM14 were open in a serial monitor. |
 | 2026-10-21 | Module label on the display board confirmed: **DWM1000**. |

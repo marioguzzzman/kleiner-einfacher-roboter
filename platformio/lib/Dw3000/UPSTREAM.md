@@ -22,4 +22,5 @@ before you redistribute builds.
 Don't patch files here. Configure board-specific values from the outside instead: every
 `DW3000_PIN_*` macro in `dw3000_board_config.h` is `#ifndef`-guarded, so set it with a
 `-D` build flag. To move to a newer upstream version, replace the whole folder with that
-version and update the commit hash above.
+version and update the commit hash above. Then regenerate the API reference with
+`python scripts/gen_dw3000_api_md.py` (writes `docs/DW3000_API.md`).
