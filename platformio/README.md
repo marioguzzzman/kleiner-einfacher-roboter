@@ -24,11 +24,61 @@ out-of-range ID, or with both roles set, stops with an `#error`.
 
 ---
 
+## First-time setup (Windows)
+
+### 1. USB driver: CP2104 (Silicon Labs CP210x)
+
+Every Makerfabs ESP32 UWB DW3000 board uses a **Silicon Labs CP2104** USB-to-UART chip.
+Without its driver, Device Manager lists the board under *Andere Geräte / Other devices*
+as **"CP2104 USB to UART Bridge Controller"** with a yellow warning, and the board gets
+no COM port.
+
+1. **Try Windows Update first:** right-click the entry → *Treiber aktualisieren / Update
+   driver* → *Automatisch nach Treibern suchen / Search automatically*.
+2. **If that doesn't work:** download the **CP210x Universal Windows Driver** from
+   <https://www.silabs.com/developer-tools/usb-to-uart-bridge-vcp-drivers>, unzip it,
+   then right-click `silabser.inf` → *Installieren / Install*.
+3. **Check:** the board now appears under *Anschlüsse (COM & LPT) / Ports* as
+   **Silicon Labs CP210x USB to UART Bridge (COMx)**.
+
+One driver install covers all three boards; each board gets its own COM number. Other
+entries under *Andere Geräte* (Airoha, GSOUND, BTFASTPAIR, …) belong to Bluetooth audio
+devices and are unrelated.
+
+### 2. PlatformIO
+
+PlatformIO Core is installed at `~/.platformio/penv/Scripts/pio.exe`, but it isn't on
+PATH. Either add `%USERPROFILE%\.platformio\penv\Scripts` to PATH or use the VS Code
+PlatformIO extension. List connected boards and their COM ports with:
+
+```bash
+pio device list
+```
+
+### 3. Boards are bound by USB serial number, not COM port
+
+Each env in `platformio.ini` names its board by the CP2104's **USB serial number**
+(`custom_usb_serial`). The COM port is looked up at upload or monitor time, so the
+boards can sit in any USB socket, all plugged in at once:
+
+- **Upload:** `scripts/port_by_serial.py` finds the matching port. If that board isn't
+  connected, the upload stops with an error that lists the boards that *are* present,
+  so it can't flash the wrong one.
+- **Monitor:** `monitor_port = hwgrep://<serial>` (pyserial matches it against the port's
+  hardware ID).
+- **Overrides:** an explicit `upload_port` / `monitor_port` in an env, or `--upload-port` /
+  `--port` on the command line, takes precedence.
+
+**New or replaced board:** run `pio device list`, read the `SER=…` value, put it in that
+env's `custom_usb_serial`, and update the [Board ↔ port map](#board--port-map).
+
+---
+
 ## Flashing
 
-PlatformIO Core is installed at `~/.platformio/penv/Scripts/pio.exe`. Either add it to
-PATH or use the VS Code PlatformIO extension. Run these from this folder
-(`platformio/`), with **one board connected at a time**, or pin a port (see below).
+Run these from this folder (`platformio/`). All boards can stay connected: each env
+finds its own board by USB serial number (see
+[First-time setup](#3-boards-are-bound-by-usb-serial-number-not-com-port)).
 
 ```bash
 pio run -e anchor_1 -t upload
@@ -53,11 +103,6 @@ Watch a board's serial output (115200 baud):
 ```bash
 pio device monitor -e tag_display
 ```
-
-**Pinning USB ports.** Each env in `platformio.ini` has commented-out
-`upload_port` and `monitor_port` lines. Uncomment them and set the COM port
-(Windows, see Device Manager) or `/dev/ttyUSB*` path. After that, all three boards
-can stay plugged in.
 
 The first build downloads the `espressif32@6.7.0` platform and toolchain (a few hundred MB).
 
@@ -174,6 +219,8 @@ platformio/
 │   ├── uwb_protocol.h    frame layout + function codes (from upstream)
 │   └── uwb_dw3000.h      includes the vendored library without its header warnings
 ├── lib/Dw3000/           vendored upstream library (see UPSTREAM.md)
+├── scripts/
+│   └── port_by_serial.py upload port lookup by USB serial number
 └── src/
     ├── common/           uwb_radio.*: shared DW3000 init/config
     ├── anchor/main.cpp   ported anchor
@@ -234,3 +281,59 @@ it anyway.
 - [ ] The tag serial shows JSON lines with `"ok":true` for both anchors.
 - [ ] The anchor serial shows `T0,mask:3,…` report lines.
 - [ ] Calibrate the antenna delays at a known distance.
+
+---
+
+## Status and open items
+
+> **Living section.** Update it whenever something is verified on hardware, a value
+> changes, or a decision is made. Newest log entries go at the top.
+
+### Board ↔ port map
+
+The USB serial (`custom_usb_serial` in `platformio.ini`) is what binds an env to a board.
+The COM port is only informational, because it depends on the PC and the USB socket.
+**Label the boards physically** with their env name.
+
+| Board | Env | USB serial | COM (this PC, 2026-10-21) | Antenna delay TX/RX | Notes |
+|-------|-----|------------|---------------------------|---------------------|-------|
+| Anchor, no display | `anchor_1` | `02E4BBC2` | COM12 | 16385 / 16385 | master |
+| Anchor, no display | `anchor_2` | `02E4BC12` | COM14 | 16385 / 16385 | |
+| Tag with OLED | `tag_display` | `02E4F981` | COM13 | 16385 / 16385 | |
+
+### Open items
+
+- [ ] **Verify the display-board pins** (CS=21, SDA=4, SCL=5, SSD1306 @ 0x3C) and record
+      the result here.
+- [ ] **Check the panel type:** SSD1306 or SH1106?
+- [ ] **Calibrate antenna delays**, then record the final values in the table above and
+      in `include/config.h`.
+- [ ] **Decide whether to lower `UWB_TDMA_FRAME_MS`** for a faster update rate. Only one
+      tag is used.
+- [ ] **Consider a 3rd anchor** for unambiguous 2D position.
+- [ ] **Optional later:** add an `-DENABLE_WIFI` sink to stream results. Don't touch the
+      ranging code for this.
+- [ ] **Resolve the licence question** of the vendored DW3000 library before publishing
+      binaries.
+
+### Key facts to remember
+
+- **Single point of failure:** anchor 1 (`0xA0`) is the beacon master. Without it, there
+  is no ranging.
+- **Reflashing:** after changing `UWB_NUM_ANCHORS`, reflash the tag. After changing
+  anything TDMA or radio related, reflash **all** boards.
+- **Upstream pin:** `Makerfabs-ESP32-UWB-DW3000` @ `9d449b8bdb07f464791cf09ec3b36aeb3c4f6595`.
+  Don't edit `lib/Dw3000`; re-vendor it instead.
+- **Core pin:** `espressif32@6.7.0` = Arduino-ESP32 2.0.16. Core 3.x is untested.
+- **USB driver:** Silicon Labs CP210x. See [First-time setup](#first-time-setup-windows).
+- **Board binding:** boards are bound by USB serial number, not COM port. Replacing a
+  board means updating its `custom_usb_serial`.
+- **Git:** work lives on the branch `uwb-dw3000-platformio`, which isn't merged to `main` yet.
+
+### Log
+
+| Date | Entry |
+|------|-------|
+| 2026-10-21 | Bound envs to boards by USB serial (`custom_usb_serial` + `scripts/port_by_serial.py` for upload, `hwgrep://` for monitor). Resolution verified for all 3 boards. An unknown serial aborts the upload before flashing. The tag (OLED) is SER `02E4F981`. |
+| 2026-10-21 | Windows showed the CP2104 as an unknown device. The fix is the Silicon Labs CP210x driver (documented above). |
+| 2026-10-21 | Project created. All three envs build cleanly on espressif32 6.7.0 (Arduino 2.0.16). Not yet tested on hardware. |
