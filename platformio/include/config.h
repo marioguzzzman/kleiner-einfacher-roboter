@@ -1,4 +1,4 @@
-// Shared build-time configuration for the UWB anchors and tag.
+// Shared build-time configuration for the UWB anchors, tag and display node.
 //
 // Every value guarded by #ifndef can be overridden per environment with a
 // -D flag in platformio.ini. The role and ID always come from the env.
@@ -7,10 +7,13 @@
 // ---------------------------------------------------------------------------
 // Role / ID (set per env in platformio.ini)
 // ---------------------------------------------------------------------------
-#if defined(ROLE_ANCHOR) && defined(ROLE_TAG)
-#error "Define only one of ROLE_ANCHOR / ROLE_TAG"
-#elif !defined(ROLE_ANCHOR) && !defined(ROLE_TAG)
-#error "Define one of ROLE_ANCHOR / ROLE_TAG (-DROLE_ANCHOR or -DROLE_TAG)"
+// ROLE_ANCHOR  - DW3000 anchor (ANCHOR_ID)
+// ROLE_TAG     - DW3000 tag (TAG_ID)
+// ROLE_DISPLAY - no UWB; shows a tag's results received over ESP-NOW
+#if (defined(ROLE_ANCHOR) + defined(ROLE_TAG) + defined(ROLE_DISPLAY)) != 1
+#error "Define exactly one of ROLE_ANCHOR / ROLE_TAG / ROLE_DISPLAY"
+#else
+#define UWB_ROLE_OK
 #endif
 
 // ---------------------------------------------------------------------------
@@ -19,7 +22,7 @@
 // responses, so reflash the tag after changing it.
 // ---------------------------------------------------------------------------
 #ifndef UWB_NUM_ANCHORS
-#define UWB_NUM_ANCHORS 2
+#define UWB_NUM_ANCHORS 1
 #endif
 
 // Fixed by the report frame format (mask byte + 8 x int16 ranges).
@@ -40,7 +43,7 @@
 // cannot drift apart. Same values as upstream: 2000, 7000, 12000, ...
 #define UWB_RESP_DLY_UUS(idx) (2000UL + (uint32_t)(idx) * 5000UL)
 
-#if defined(ROLE_ANCHOR) && !defined(ROLE_TAG)
+#if defined(ROLE_ANCHOR) && defined(UWB_ROLE_OK)
 #if !defined(ANCHOR_ID)
 #error "ROLE_ANCHOR needs -DANCHOR_ID=<1..UWB_NUM_ANCHORS>"
 #elif ANCHOR_ID < 1 || ANCHOR_ID > UWB_NUM_ANCHORS
@@ -62,7 +65,7 @@
 #define UWB_BEACON_GUARD_MS 20
 #define UWB_MAX_TAGS ((UWB_TDMA_FRAME_MS - UWB_BEACON_GUARD_MS) / UWB_SLOT_MS)
 
-#if defined(ROLE_TAG) && !defined(ROLE_ANCHOR)
+#if defined(ROLE_TAG) && defined(UWB_ROLE_OK)
 #if !defined(TAG_ID)
 #error "ROLE_TAG needs -DTAG_ID=<1..UWB_MAX_TAGS>"
 #elif TAG_ID < 1 || TAG_ID > UWB_MAX_TAGS
@@ -107,10 +110,22 @@
 #endif
 
 // ---------------------------------------------------------------------------
-// Display (tag only, -DHAS_DISPLAY)
-// Pins assumed from the Makerfabs "ESP32 UWB Pro with Display" layout;
-// verify on hardware. DW3000_PIN_CS must be set as a build flag because the
-// vendored library reads it.
+// ESP-NOW link (tag -> display node). Both sides must use the same channel.
+// ---------------------------------------------------------------------------
+#ifndef ESPNOW_CHANNEL
+#define ESPNOW_CHANNEL 1
+#endif
+// Tag sends a status packet this often while it has no beacon sync.
+#define ESPNOW_STATUS_MS 1000
+// Display node shows results of this tag.
+#ifndef DISPLAY_TAG_ID
+#define DISPLAY_TAG_ID 1
+#endif
+
+// ---------------------------------------------------------------------------
+// OLED (-DHAS_DISPLAY): SSD1306 128x64 over I2C.
+// Defaults match the Makerfabs "ESP32 UWB Pro with Display" (DWM1000) board,
+// verified with the hw_probe env: OLED at 0x3C on SDA=4 / SCL=5.
 // ---------------------------------------------------------------------------
 #ifndef OLED_SDA
 #define OLED_SDA 4

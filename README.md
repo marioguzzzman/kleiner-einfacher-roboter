@@ -36,7 +36,7 @@ kleiner-einfacher-roboter/
 ├── LICENSE
 ├── robot_dog_pcb/                   KiCad carrier PCB          (SHARED)
 ├── little_robot_original_3d_stl/    printable body/legs/cover  (SHARED)
-├── platformio/   UWB ranging: Makerfabs ESP32 DW3000, 2 anchors + OLED tag
+├── platformio/   UWB ranging: DW3000 anchor + tag, ESP-NOW OLED display
 ├── v1/   Feather ESP32 V2, pose-based
 │   ├── README.md
 │   ├── docs/          hardware.md · setup.md · code_explanation.md

@@ -7,10 +7,10 @@
 
 static void serial_sink(const RangingResult &r)
 {
-    Serial.printf("{\"tag\":%d,\"seq\":%u,\"beacon\":%u,\"t\":%lu,\"ranges\":[",
-                  TAG_ID, r.sequence, r.beacon_seq, (unsigned long)r.time_ms);
+    Serial.printf("{\"tag\":%u,\"seq\":%u,\"beacon\":%u,\"t\":%lu,\"ranges\":[",
+                  r.tag_id, r.sequence, r.beacon_seq, (unsigned long)r.time_ms);
 
-    for (int i = 0; i < UWB_NUM_ANCHORS; i++)
+    for (int i = 0; i < r.num_anchors; i++)
     {
         if (i > 0)
         {

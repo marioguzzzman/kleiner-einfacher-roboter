@@ -4,8 +4,8 @@
   Differences from upstream:
     - TAG_ID comes from -DTAG_ID (1-based; on-air ID / slot = TAG_ID - 1)
     - listens for UWB_NUM_ANCHORS responses instead of a hard-coded 8
-    - results go to sinks (JSON-line serial, optional OLED) instead of the
-      upstream "T0,mask:..." line
+    - results go to sinks (JSON-line serial, optional OLED, optional ESP-NOW
+      broadcast to the display node) instead of the upstream "T0,mask:..." line
 
   Before sync it only listens for the master anchor's beacon. After sync it
   polls once per TDMA frame in its own slot (SS-TWR): send a Poll, collect
@@ -75,6 +75,9 @@ void setup()
 #ifdef HAS_DISPLAY
     display_sink_init();
 #endif
+#ifdef ENABLE_ESPNOW
+    espnow_sink_init();
+#endif
 
     uwb_radio_init();
 
@@ -140,8 +143,14 @@ void loop()
     if (!is_time_synced)
     {
         listen_for_beacon(200);
+#ifdef ENABLE_ESPNOW
+        espnow_sink_tick(millis(), is_time_synced);
+#endif
 #ifdef HAS_DISPLAY
-        display_tick(millis(), false, 0);
+        char header[24];
+        snprintf(header, sizeof(header), "TAG %d  no beacon", TAG_ID);
+        display_set_header(header);
+        display_tick(millis(), true);
 #endif
         return;
     }
@@ -173,8 +182,11 @@ void loop()
     }
 
 #ifdef HAS_DISPLAY
+    char header[24];
+    snprintf(header, sizeof(header), "TAG %d  beacon %u", TAG_ID, last_beacon_sequence);
+    display_set_header(header);
     uint32_t ms_to_slot = (slot_start_ms + UWB_TDMA_FRAME_MS - frame_offset_ms) % UWB_TDMA_FRAME_MS;
-    display_tick(millis(), true, ms_to_slot);
+    display_tick(millis(), ms_to_slot > DISPLAY_SLOT_GUARD_MS);
 #endif
 
     delay(1);
@@ -319,11 +331,13 @@ static void publish_ranging_result()
 {
     RangingResult result;
     result.time_ms = millis();
+    result.tag_id = TAG_ID;
+    result.num_anchors = UWB_NUM_ANCHORS;
     result.sequence = (uint8_t)(sequence_number - 1);
     result.beacon_seq = last_beacon_sequence;
     result.mask = response_mask;
 
-    for (int i = 0; i < UWB_NUM_ANCHORS; i++)
+    for (int i = 0; i < UWB_MAX_ANCHORS; i++)
     {
         result.range_cm[i] = ranges_cm[i];
     }
