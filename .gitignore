@@ -16,3 +16,6 @@ fp-info-cache
 build/
 *.hex
 *.elf
+
+# PlatformIO build output
+.pio/
