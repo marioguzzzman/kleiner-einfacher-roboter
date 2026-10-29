@@ -25,22 +25,29 @@ examples (SS-TWR over TDMA). See [What differs from upstream](#what-differs-from
 
 ## Roles and IDs
 
-| Env | Board | Chip | USB serial | Role | ID | On-air address | Notes |
-|-----|-------|------|------------|------|----|----------------|-------|
-| `anchor_1` | ESP32 UWB DW3000 | DW3000 | `02E4BBC2` | anchor | `ANCHOR_ID=1` | `0xA0` | **Master**: sends the TDMA beacon. Must be on for anything to work. |
-| `tag_1` | ESP32 UWB DW3000 | DW3000 | `02E4BC12` | tag | `TAG_ID=1` | `0x0000`, slot 0 | JSON on serial; broadcasts each result over ESP-NOW. |
-| `display_node` | ESP32 UWB Pro with Display | DW1000 (unused) | `02E4F981` | display | `DISPLAY_TAG_ID=1` | — | No UWB. OLED shows the results of tag 1. |
-| `anchor_2` | *(future 3rd DW3000)* | DW3000 | `UNASSIGNED` | anchor | `ANCHOR_ID=2` | `0xA1` | Reserved. See [Adding an anchor](#adding-an-anchor). |
+| Env | Board | Chip | USB serial | COM (dev PC) | Role | ID | On-air address | Notes |
+|-----|-------|------|------------|--------------|------|----|----------------|-------|
+| `anchor_1` | ESP32 UWB DW3000 | DW3000 | `02E4BBC2` | COM12 | anchor | `ANCHOR_ID=1` | `0xA0` | **Master**: sends the TDMA beacon. Must be on for anything to work. |
+| `anchor_2` | ESP32 UWB DW3000 | DW3000 | `030ADF4F` | COM15 | anchor | `ANCHOR_ID=2` | `0xA1` | |
+| `anchor_3` | ESP32 UWB DW3000 | DW3000 | `030ADFF0` | COM16 | anchor | `ANCHOR_ID=3` | `0xA2` | Third anchor, enables a 2D position. |
+| `anchor_4` | ESP32 UWB DW3000 | DW3000 | `030ADFF2` | COM17 | anchor | `ANCHOR_ID=4` | `0xA3` | Fourth anchor: 3D, or 2D with a redundant range. |
+| `tag_1` | ESP32 UWB DW3000 | DW3000 | `02E4BC12` | COM14 | tag | `TAG_ID=1` | `0x0000`, slot 0 | JSON on serial; broadcasts each result over ESP-NOW. |
+| `tag_2` | ESP32 UWB DW3000 | DW3000 | `030AE119` | COM18 | tag | `TAG_ID=2` | `0x0001`, slot 1 | Same firmware as `tag_1`. |
+| `display_node` | ESP32 UWB Pro with Display | DW1000 (unused) | `02E4F981` | COM13 | display | `DISPLAY_TAG_ID=1` | — | No UWB. OLED shows the results of tag 1. Becomes the PC interface. |
 
 **USB serial** is the CP2104 serial number (`custom_usb_serial` in `platformio.ini`). It is
 how each env finds its board, whatever COM port Windows assigns. All boards report
-`USB VID:PID=10C4:EA60` (Silicon Labs CP210x). On the dev PC on 2026-10-21 they showed
+`USB VID:PID=10C4:EA60` (Silicon Labs CP210x). On the dev PC on 2026-10-29 they showed
 up as:
 
 ```
-COM12  USB VID:PID=10C4:EA60 SER=02E4BBC2 LOCATION=1-4.4   -> anchor_1
-COM13  USB VID:PID=10C4:EA60 SER=02E4F981 LOCATION=1-4.3   -> display_node
+COM12  USB VID:PID=10C4:EA60 SER=02E4BBC2 LOCATION=1-4.3   -> anchor_1
+COM15  USB VID:PID=10C4:EA60 SER=030ADF4F LOCATION=1-4.1   -> anchor_2
+COM16  USB VID:PID=10C4:EA60 SER=030ADFF0 LOCATION=1-4.5   -> anchor_3
+COM17  USB VID:PID=10C4:EA60 SER=030ADFF2 LOCATION=1-4.6   -> anchor_4
 COM14  USB VID:PID=10C4:EA60 SER=02E4BC12 LOCATION=1-4.2   -> tag_1
+COM18  USB VID:PID=10C4:EA60 SER=030AE119 LOCATION=1-4.7   -> tag_2
+COM13  USB VID:PID=10C4:EA60 SER=02E4F981 LOCATION=1-4.4   -> display_node
 ```
 
 COM number and `LOCATION` (the USB hub port) change with the PC and socket. Only `SER`
@@ -214,20 +221,40 @@ and DW1000 chips.
 
 ---
 
-## Adding an anchor
+## Adding the new boards
 
-`anchor_2` is already prepared for a third DW3000 board.
+**Target setup:** 4 anchors (`anchor_1`–`anchor_4`), 2 tags (`tag_1`, `tag_2`), and the
+DWM1000 `display_node` as the interface to the PC. All boards are assigned (2026-10-29).
+The four new DW3000 boards were connected **one at a time**, the next one only after the
+previous one worked, in this order:
 
-1. In `platformio.ini`, set `custom_usb_serial` of `[env:anchor_2]` to the new board's
-   `SER=…` (from `pio device list`). Add `anchor_2` to `default_envs`.
-2. In `include/config.h`, raise `UWB_NUM_ANCHORS` to `2`. This is the only list of
+1. `anchor_2`
+2. `anchor_3` (from here on, 3 anchors allow a 2D position)
+3. `anchor_4` (3D, or 2D with a redundant range)
+4. `tag_2`
+
+Connecting one board at a time is what makes the serial assignment unambiguous: the new
+board is the one whose `SER=…` in `pio device list` isn't in `platformio.ini` yet.
+
+**New anchor** (`anchor_n`):
+
+1. Set `custom_usb_serial` of `[env:anchor_n]` to the new `SER=…`. Add the env to
+   `default_envs`.
+2. In `include/config.h`, raise `UWB_NUM_ANCHORS` to `n`. This is the only list of
    anchors. The anchor reply delays, the tag's receive windows and the display rows all
-   follow from it. Until then, `pio run -e anchor_2` stops with an `#error` on purpose.
-3. Flash the new anchor and **reflash the tag**. The display node and anchor 1 don't need
-   reflashing.
+   follow from it. Until then, `pio run -e anchor_n` stops with an `#error` on purpose.
+3. Flash the new anchor and **reflash every tag**. The display node and the other
+   anchors don't need reflashing.
 
-For more anchors, copy an env with the next `ANCHOR_ID`. Up to 8 are supported (the
-report frame has 8 slots).
+**New tag** (`tag_n`):
+
+1. Set `custom_usb_serial` of `[env:tag_n]` to the new `SER=…`. Add the env to
+   `default_envs`.
+2. Flash the new tag. Anchors don't need reflashing: each tag ranges in its own TDMA slot
+   (`TAG_ID − 1`), and the frame has room for `UWB_MAX_TAGS` = 9 tags.
+
+Then fill in the [Board ↔ port map](#board--port-map), label the board, and add a log
+entry. Up to 8 anchors are supported (the report frame has 8 slots).
 
 ---
 
@@ -256,7 +283,7 @@ If one board is consistently off on its own, give it its own values with
 
 ```
 platformio/
-├── platformio.ini          shared [env] + anchor_1 / tag_1 / display_node (+ anchor_2, hw_probe)
+├── platformio.ini          shared [env] + anchor_1..3 / tag_1..3 / display_node (+ hw_probe)
 ├── include/
 │   ├── config.h            roles/IDs checks, anchor list, radio, antenna delays, TDMA, ESP-NOW, OLED
 │   ├── ranging_result.h    result struct + sink registry (shared by tag and display node)
@@ -297,7 +324,7 @@ Upstream source: `Makerfabs/Makerfabs-ESP32-UWB-DW3000` @ `9d449b8`, sketches
 |------|--------|
 | Role / IDs | From build flags, with `#error` guards. IDs are 1-based and mapped to upstream's on-air IDs. |
 | Anchor | Logic and serial output unchanged. |
-| Tag receive windows | Waits for `UWB_NUM_ANCHORS` responses (now 1) instead of a fixed 8. The delay table comes from the same formula the anchors use. |
+| Tag receive windows | Waits for `UWB_NUM_ANCHORS` responses (now 4) instead of a fixed 8. The delay table comes from the same formula the anchors use. |
 | Tag serial | JSON lines instead of `T0,mask:…`. Published *after* the report frame is sent. |
 | Tag outputs | New: ESP-NOW broadcast; optional OLED (throttled, slot-aware). |
 | Init | The duplicated DW3000 setup block moved to `uwb_radio_init()` (same calls, same order). |
@@ -346,12 +373,15 @@ The USB serial (`custom_usb_serial` in `platformio.ini`) is what binds an env to
 The COM port is only informational, because it depends on the PC and the USB socket.
 **Label the boards physically** with their env name.
 
-| Board | Env | USB serial | COM (this PC, 2026-10-21) | Antenna delay TX/RX | Notes |
+| Board | Env | USB serial | COM (this PC, 2026-10-29) | Antenna delay TX/RX | Notes |
 |-------|-----|------------|---------------------------|---------------------|-------|
 | ESP32 UWB DW3000 | `anchor_1` | `02E4BBC2` | COM12 | 16385 / 16385 | master |
+| ESP32 UWB DW3000 | `anchor_2` | `030ADF4F` | COM15 | 16385 / 16385 | added 2026-10-29 |
+| ESP32 UWB DW3000 | `anchor_3` | `030ADFF0` | COM16 | 16385 / 16385 | added 2026-10-29 |
+| ESP32 UWB DW3000 | `anchor_4` | `030ADFF2` | COM17 | 16385 / 16385 | added 2026-10-29 |
 | ESP32 UWB DW3000 | `tag_1` | `02E4BC12` | COM14 | 16385 / 16385 | was `anchor_2` until 2026-10-21; ESP-NOW MAC `B0:A7:32:AB:49:D8` |
-| ESP32 UWB Pro with Display (DWM1000) | `display_node` | `02E4F981` | COM13 | — | ESP-NOW MAC `48:9D:31:E9:8B:84` |
-| *(not bought yet)* | `anchor_2` | `UNASSIGNED` | — | 16385 / 16385 | |
+| ESP32 UWB DW3000 | `tag_2` | `030AE119` | COM18 | 16385 / 16385 | added 2026-10-29; ESP-NOW MAC `B0:A7:32:AB:2B:A4` |
+| ESP32 UWB Pro with Display (DWM1000) | `display_node` | `02E4F981` | COM13 | — | ESP-NOW MAC `48:9D:31:E9:8B:84`; PC interface |
 
 ### Open items
 
@@ -362,10 +392,23 @@ The COM port is only informational, because it depends on the PC and the USB soc
 - [ ] **Check the panel type:** SSD1306 or SH1106?
 - [ ] **Calibrate antenna delays**, then record the final values in the table above and
       in `include/config.h`.
-- [ ] **Decide whether to lower `UWB_TDMA_FRAME_MS`** for a faster update rate. Only one
-      tag is used.
-- [ ] **Buy a 3rd DW3000 board** → `anchor_2` (2 distances); 4 DW3000 boards are needed
-      for 2D position.
+- [ ] **Distances near 0 read as 0.00 m:** with all boards lying together, many readings
+      are exactly 0.00 m (all three anchors), so values below 0 are probably clipped. Uncalibrated, so recheck after the
+      antenna-delay calibration at a real distance.
+- [ ] **Decide whether to lower `UWB_TDMA_FRAME_MS`** for a faster update rate. With 2
+      tags it must stay ≥ 20 ms + 2 × 150 ms = 320 ms.
+- [x] **Bring up the 4 new DW3000 boards**, one at a time (see
+      [Adding the new boards](#adding-the-new-boards)):
+  - [x] `anchor_2` (`030ADF4F`, verified 2026-10-29)
+  - [x] `anchor_3` (`030ADFF0`, verified 2026-10-29)
+  - [x] `anchor_4` (`030ADFF2`, verified 2026-10-29)
+  - [x] `tag_2` (`030AE119`, verified 2026-10-29)
+- [ ] **Display node as PC interface and position output.** Target: it receives both tags
+      over ESP-NOW, forwards them as JSON lines over USB to the PC, and computes and shows
+      a tag's position (2D from 3 anchors; with 4 anchors 3D or a least-squares 2D fix). Needs: drop the `DISPLAY_TAG_ID` filter for the serial output
+      (and a receive queue instead of the single-packet buffer, so packets from several
+      tags aren't lost), anchor coordinates in `config.h`, and trilateration from ≥ 3
+      ranges. Makes sense once `anchor_3` is running.
 - [ ] **Optional experiment:** DW1000 ↔ DW3000 ranging (same PHY settings possible,
       protocol port needed; uncertain).
 - [ ] **`# beacon lost` every 3 cycles:** upstream behaviour. The tag syncs once, then
@@ -403,12 +446,18 @@ The COM port is only informational, because it depends on the PC and the USB soc
   datasheet on Qorvo's DW3110/DW3120 product pages. Qorvo's old "DWS3000 Software and
   API Guide" package is no longer on its website. The current DW3_QM33 SDK is for newer
   chips and drivers.
-- **Git:** work lives on the branch `uwb-dw3000-platformio`, which isn't merged to `main` yet.
+- **Git:** the branch `uwb-dw3000-platformio` is merged to `main`; work continues on `main`.
 
 ### Log
 
 | Date | Entry |
 |------|-------|
+| 2026-10-29 | **`tag_2` added and verified; target hardware complete (4 anchors, 2 tags, display node).** New board `SER=030AE119` (COM18, ESP-NOW MAC `B0:A7:32:AB:2B:A4`) assigned to `tag_2`, added to `default_envs`. Only `tag_2` was flashed. Capture after a simultaneous reset (7 cycles): `# tag 2 ready, 4 anchors`; tag 2 ranges in slot 1, ≈ 110–220 ms after tag 1, all 4 anchors answered in 7/7 cycles. Tag 1: 6/7 cycles with all 4 anchors, 1 cycle with only anchor 1. All anchors print `T0` and `T1` reports (`mask:F`). The display node shows only tag 1 (`DISPLAY_TAG_ID` filter), so tag 2's ESP-NOW packets aren't forwarded yet (see open item *PC interface*). |
+| 2026-10-29 | **`anchor_4` added and verified; all 4 anchors run.** New board `SER=030ADFF2` (COM17) assigned to `anchor_4`, `UWB_NUM_ANCHORS` = 4, added to `default_envs`. Flashed `anchor_4`, reflashed `tag_1`. 22 s capture after a simultaneous reset: `anchor_4` prints `DEVICE ID: deca0302`, `XTRIM OTP READ FAIL`, `# anchor 4 (0xA3) ready`; the tag prints `# tag 1 ready, 4 anchors`, then 12 results: anchors 1–3 12/12, anchor 4 11/12 (only the first cycle missed). The display node received all 12 results with 4 ranges. Boards lying next to each other: anchors 1–3 0.00–0.25 m, anchor 4 0.00–0.47 m (uncalibrated). |
+| 2026-10-29 | **`anchor_3` added and verified.** New board `SER=030ADFF0` (COM16) assigned to `anchor_3`, `UWB_NUM_ANCHORS` = 3, added to `default_envs`. Flashed `anchor_3`, reflashed `tag_1`. 22 s capture after a simultaneous reset: `anchor_3` prints `DEVICE ID: deca0302`, `XTRIM OTP READ FAIL`, `# anchor 3 (0xA2) ready`; the tag prints `# tag 1 ready, 3 anchors`, then 12 results: anchor 1 11/12, anchor 2 12/12, anchor 3 12/12. All anchors print the reports (`mask:7`), and the display node received all 12 results with 3 ranges. Boards lying next to each other: 0.00–0.32 m, many exactly 0.00 (uncalibrated). |
+| 2026-10-29 | **Target setup changed to 4 anchors + 2 tags** (+ `display_node` as PC interface). `tag_3` env replaced by `anchor_4`. Order of the remaining boards: `anchor_3`, `anchor_4`, `tag_2`. |
+| 2026-10-29 | **`anchor_2` added and verified.** New board `SER=030ADF4F` (COM15) assigned to `anchor_2`, `UWB_NUM_ANCHORS` = 2, `anchor_2` added to `default_envs`. Flashed `anchor_2` and reflashed `tag_1` (anchor 1 and display node unchanged). 22 s capture after a simultaneous reset: `anchor_2` prints `DEVICE ID: deca0302`, `XTRIM OTP READ FAIL`, `# anchor 2 (0xA1) ready`. The tag prints `# tag 1 ready, 2 anchors`, then 12 results; anchor 1 answered 12/12, anchor 2 11/12 (only the first cycle missed). Both anchors print the reports with `mask:3`. The display node received all 12 results with both anchors. Boards lying next to each other: anchor 1 0.13–0.28 m, anchor 2 0.00–0.05 m (uncalibrated). |
+| 2026-10-29 | **4 new DW3000 boards planned: 2 anchors + 2 tags.** Added envs `anchor_3`, `tag_2`, `tag_3` (tags now share `[tag_base]`), all `UNASSIGNED`. `tag_1`/`tag_2`/`tag_3`/`anchor_1` build. The boards are connected one at a time, `anchor_2` first. The DWM1000 board stays the ESP-NOW receiver and becomes the PC interface and position output (open item). On USB: `anchor_1` COM12, `tag_1` COM14, `display_node` COM13; no new board yet. |
 | 2026-10-21 | Added [docs/DW3000_API.md](docs/DW3000_API.md), generated from the driver headers: 195 functions + 18 macros, 29 used by us, 5 declared but not implemented (checked against the `.cpp` files). Qorvo's own API guide is no longer downloadable. |
 | 2026-10-21 | **Chain verified on hardware.** Flashed `anchor_1` and `tag_1`. Captured all three serial ports for 20 s after a simultaneous reset. Anchor: `# anchor 1 (0xA0) master ready` plus a report line per cycle. Tag: `# ESP-NOW up …`, `# tag 1 ready, 1 anchors`, then 11 results, one every 1.40 s, all `"ok":true`, 0.03–0.15 m (boards lying next to each other; uncalibrated). Display node received **11/11** results, 1–13 ms after the tag. Both DW3000 boards print `XTRIM OTP READ FAIL` (default crystal trim). The tag prints `# beacon lost` every 3 cycles (upstream re-sync behaviour, no lost cycles). The earlier upload failures were leftover `pio device monitor` processes holding COM12/COM14. |
 | 2026-10-21 | **New layout: 1 anchor + DW3000 tag + DWM1000 display node over ESP-NOW.** `02E4BC12` moved from `anchor_2` to `tag_1`. `tag_display` was replaced by `display_node`. `anchor_2` is reserved (`UNASSIGNED`), and `UWB_NUM_ANCHORS` = 1. All default envs build with no warnings from our code. Flashed `display_node`: it boots, ESP-NOW is up, no OLED error. `anchor_1` / `tag_1` upload blocked because COM12/COM14 were open in a serial monitor. |

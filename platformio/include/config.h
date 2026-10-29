@@ -22,7 +22,7 @@
 // responses, so reflash the tag after changing it.
 // ---------------------------------------------------------------------------
 #ifndef UWB_NUM_ANCHORS
-#define UWB_NUM_ANCHORS 1
+#define UWB_NUM_ANCHORS 4
 #endif
 
 // Fixed by the report frame format (mask byte + 8 x int16 ranges).
