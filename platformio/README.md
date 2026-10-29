@@ -1,8 +1,10 @@
 # UWB ranging — Makerfabs ESP32 UWB (PlatformIO)
 
-Two Makerfabs **ESP32 UWB DW3000** boards range against each other (**one anchor + one
-tag**). A third board, the Makerfabs **ESP32 UWB Pro with Display** (DWM1000), receives
-the tag's results over **ESP-NOW** and shows the live distance on its OLED.
+Six Makerfabs **ESP32 UWB DW3000** boards form the UWB system: **4 anchors and 2 tags**.
+A seventh board, the Makerfabs **ESP32 UWB Pro with Display** (DWM1000), is the
+**interface to the PC**: it receives both tags' results over **ESP-NOW**, computes each
+tag's 2D position, prints everything as JSON lines on USB serial, and shows tag 1 on its
+OLED.
 
 The role and ID of each board are set **at build time per environment**, so you flash
 each board with one command and never edit code.
@@ -11,9 +13,9 @@ The UWB firmware is a faithful port of the upstream Makerfabs multi-anchor/multi
 examples (SS-TWR over TDMA). See [What differs from upstream](#what-differs-from-upstream).
 
 ```
- anchor_1 (DW3000)          tag_1 (DW3000)                    display_node (DWM1000 + OLED)
- beacon master   <──UWB──>  SS-TWR ranging  ──ESP-NOW 2.4 GHz──>  shows distance + age
-                            JSON lines on USB serial              JSON lines on USB serial
+ anchor_1 (master, beacon)               tag_1, tag_2 (DW3000)                display_node (DWM1000 + OLED)
+ anchor_2..4 (DW3000)       <──UWB──>   SS-TWR ranging, own     ──ESP-NOW──>  ranges + 2D position
+                                        TDMA slot each                        ──USB serial──> PC
 ```
 
 > **Why the display board doesn't do UWB:** it carries a **DW1000**, the previous chip
@@ -146,16 +148,27 @@ The first build downloads the `espressif32@6.7.0` platform and toolchain (a few 
 
 ## Serial output
 
-**Tag and display node:** one JSON object per line for each ranging cycle. `m` is the
-distance in metres, or `null` if that anchor did not answer. On the display node, `t` is
-the receive time.
+**Display node (PC interface):** read this port on the PC. For every result of **every
+tag** it prints two JSON lines: the ranges, then the position.
 
 ```json
-{"tag":1,"seq":12,"beacon":5,"t":84210,"ranges":[{"anchor":1,"m":2.34,"ok":true}]}
+{"tag":1,"seq":12,"beacon":5,"t":84210,"ranges":[{"anchor":1,"m":2.34,"ok":true},{"anchor":2,"m":1.80,"ok":true},{"anchor":3,"m":3.05,"ok":true},{"anchor":4,"m":null,"ok":false}]}
+{"tag":1,"seq":12,"pos":{"x":1.52,"y":0.87,"anchors":3,"rms":0.00}}
 ```
 
-Status lines start with `#` (`# tag 1 ready, 1 anchors`, `# ESP-NOW up on channel 1, …`,
-`# beacon lost`, …), so a parser can skip any line that doesn't start with `{`.
+- **Ranges line:** `m` is the distance in metres, or `null` if that anchor did not
+  answer. `t` is the display node's receive time in ms.
+- **Position line:** `x`/`y` in metres in the anchor coordinate system
+  (`UWB_ANCHOR_POSITIONS_CM`, see [Position](#position)), `anchors` = ranges used, `rms` =
+  root mean square of the range residuals in metres (0 with exactly 3 anchors; with 4 a
+  measure of how well the ranges agree). `"pos":null` when fewer than 3 anchors answered.
+  Tell the two line types apart by the `ranges` or `pos` key; match them by `tag` + `seq`.
+- **Status lines** start with `#`: `# tag N synced` / `# tag N no beacon` when a tag's
+  state changes, `# rx queue full, N packets dropped`, start-up messages. A parser can
+  skip any line that doesn't start with `{`.
+
+**Tags:** print the ranges line (not the position) for themselves, plus `#` status lines
+(`# tag 1 ready, 4 anchors`, `# beacon lost`, …).
 
 **Anchors:** unchanged upstream format. It prints every report the tag broadcasts, with
 ranges in cm for all 8 anchor slots. Tag IDs here are the on-air ID, which is `TAG_ID − 1`.
@@ -180,20 +193,46 @@ T0,mask:1,seq:12,fail:0,range:(234,0,0,0,0,0,0,0),ancid:(0,-1,-1,-1,-1,-1,-1,-1)
 - **Sending:** the tag sends asynchronously, after the UWB report frame. The ranging code
   only sees `result_publish()`. ESP-NOW is one more sink (`-DENABLE_ESPNOW`).
 
+## Position
+
+The display node computes a **2D position** (x, y) for each result with ≥ 3 good ranges:
+a linear least-squares start value, refined by 5 Gauss-Newton steps on the range
+residuals ([src/position/position.cpp](src/position/position.cpp)). With 4 anchors the
+system is overdetermined, so one bad range shows up as a larger `rms`.
+
+Configuration in [include/config.h](include/config.h); only the display node needs
+reflashing after changing it:
+
+- **`UWB_ANCHOR_POSITIONS_CM`**: `{x, y, z}` in cm per anchor, in `ANCHOR_ID` order.
+  z is the antenna height. **Currently a placeholder** (corners of a 3 m × 3 m square,
+  z = 0) until the anchors are set up and measured.
+- **`UWB_TAG_HEIGHT_CM`**: assumed tag antenna height. Each range is projected onto the
+  horizontal plane with the height difference to its anchor before solving.
+
+Place the anchors so they **don't stand on one line**, ideally at the corners of the area,
+and put anchor 1 where all tags can hear its beacon.
+
 ## OLED (display node)
 
 ```
 TAG 1  b23  0.4s
 ────────────────────
-A1  2.34 m      0.4s
+A1   2.34 m  0.4s
+A2   1.80 m  0.4s
+A3   3.05 m  0.4s
+A4    --- m  9.1s
+X  1.52  Y  0.87 m
 ```
 
 - **Header:**
   - `no signal`: no packet for `OLED_STALE_MS` (≈ 4.2 s); the tag is off or out of WiFi range.
   - `no beacon`: the tag is alive but not synced to anchor 1.
   - Otherwise: the last beacon number and the age of the last packet.
+- **Shows tag `DISPLAY_TAG_ID`** (1); all tags go out on serial regardless.
 - **Rows:** distance in metres with 2 decimals (`---` when stale) and the age of the last
   good reading per anchor. More than 3 anchors switch to one-line rows.
+- **Position line** (with 4 anchors): the last position of that tag, `---` when stale.
+  With ≤ 3 anchors the large rows leave no room for it.
 - **Refresh:** at most every `OLED_REFRESH_MS` (150 ms, ≈ 6.7 Hz).
 
 The same OLED code (`src/display/`) also works on a DW3000 board with a display
@@ -283,11 +322,12 @@ If one board is consistently off on its own, give it its own values with
 
 ```
 platformio/
-├── platformio.ini          shared [env] + anchor_1..3 / tag_1..3 / display_node (+ hw_probe)
+├── platformio.ini          shared [env] + anchor_1..4 / tag_1..2 / display_node (+ hw_probe)
 ├── include/
 │   ├── config.h            roles/IDs checks, anchor list, radio, antenna delays, TDMA, ESP-NOW, OLED
 │   ├── ranging_result.h    result struct + sink registry (shared by tag and display node)
 │   ├── espnow_protocol.h   ESP-NOW packet layout
+│   ├── position.h          2D position solver interface
 │   ├── uwb_protocol.h      UWB frame layout + function codes (from upstream)
 │   └── uwb_dw3000.h        includes the vendored library without its header warnings
 ├── docs/
@@ -305,7 +345,8 @@ platformio/
     ├── results/            sink registry + JSON-line serial sink
     ├── display/            OLED sink (-DHAS_DISPLAY)
     ├── espnow/             WiFi/ESP-NOW bring-up shared by tag and display node
-    ├── display_node/       ESP-NOW receiver -> sinks
+    ├── position/           2D least-squares position from anchor ranges
+    ├── display_node/       PC interface: ESP-NOW receive queue (all tags) -> sinks + position
     └── probe/              hw_probe: I2C + SPI/CS scan for unknown boards
 ```
 
@@ -403,12 +444,15 @@ The COM port is only informational, because it depends on the PC and the USB soc
   - [x] `anchor_3` (`030ADFF0`, verified 2026-10-29)
   - [x] `anchor_4` (`030ADFF2`, verified 2026-10-29)
   - [x] `tag_2` (`030AE119`, verified 2026-10-29)
-- [ ] **Display node as PC interface and position output.** Target: it receives both tags
-      over ESP-NOW, forwards them as JSON lines over USB to the PC, and computes and shows
-      a tag's position (2D from 3 anchors; with 4 anchors 3D or a least-squares 2D fix). Needs: drop the `DISPLAY_TAG_ID` filter for the serial output
-      (and a receive queue instead of the single-packet buffer, so packets from several
-      tags aren't lost), anchor coordinates in `config.h`, and trilateration from ≥ 3
-      ranges. Makes sense once `anchor_3` is running.
+- [x] **Display node as PC interface and position output** (2026-10-29): receive queue for
+      all tags, ranges + 2D position as JSON lines on serial, position line on the OLED.
+- [ ] **Measure the anchor positions** and replace the placeholder
+      `UWB_ANCHOR_POSITIONS_CM` (and `UWB_TAG_HEIGHT_CM`) in `config.h`; reflash
+      `display_node`. Until then the positions are meaningless.
+- [ ] **Verify the position on hardware** with the anchors set up: put a tag at a measured
+      spot and compare. Needs calibrated antenna delays for cm accuracy.
+- [ ] **Optional: 3D position** (all 4 anchors needed, and they must not all be at the
+      same height).
 - [ ] **Optional experiment:** DW1000 ↔ DW3000 ranging (same PHY settings possible,
       protocol port needed; uncertain).
 - [ ] **`# beacon lost` every 3 cycles:** upstream behaviour. The tag syncs once, then
@@ -452,6 +496,7 @@ The COM port is only informational, because it depends on the PC and the USB soc
 
 | Date | Entry |
 |------|-------|
+| 2026-10-29 | **Display node is now the PC interface with 2D position.** ESP-NOW packets of all tags go into an 8-entry queue (was a single buffer filtered to tag 1); every result is printed as the ranges line plus a new `pos` line (`x`, `y`, `anchors`, `rms`); the OLED stays on tag 1 and got a position line. Solver: linear least squares + 5 Gauss-Newton steps (`src/position/`). Anchor coordinates `UWB_ANCHOR_POSITIONS_CM` are a **placeholder** (3 m square). Only `display_node` was reflashed. Verified with all 7 boards (25 s capture after a simultaneous reset): `# tag 1 synced` / `# tag 2 synced`, then 15 results of tag 1 and 14 of tag 2 with 4 ranges each, each followed by its `pos` line, no `rx queue full`. All boards lie together (ranges ≈ 0), so the solver correctly lands in the middle of the placeholder square (≈ 1.50 / 1.50 m) with `rms` ≈ 2.1 m (= distance to the corners). Before the test `anchor_1` had dropped off USB; after replugging it was back on COM12. |
 | 2026-10-29 | **`tag_2` added and verified; target hardware complete (4 anchors, 2 tags, display node).** New board `SER=030AE119` (COM18, ESP-NOW MAC `B0:A7:32:AB:2B:A4`) assigned to `tag_2`, added to `default_envs`. Only `tag_2` was flashed. Capture after a simultaneous reset (7 cycles): `# tag 2 ready, 4 anchors`; tag 2 ranges in slot 1, ≈ 110–220 ms after tag 1, all 4 anchors answered in 7/7 cycles. Tag 1: 6/7 cycles with all 4 anchors, 1 cycle with only anchor 1. All anchors print `T0` and `T1` reports (`mask:F`). The display node shows only tag 1 (`DISPLAY_TAG_ID` filter), so tag 2's ESP-NOW packets aren't forwarded yet (see open item *PC interface*). |
 | 2026-10-29 | **`anchor_4` added and verified; all 4 anchors run.** New board `SER=030ADFF2` (COM17) assigned to `anchor_4`, `UWB_NUM_ANCHORS` = 4, added to `default_envs`. Flashed `anchor_4`, reflashed `tag_1`. 22 s capture after a simultaneous reset: `anchor_4` prints `DEVICE ID: deca0302`, `XTRIM OTP READ FAIL`, `# anchor 4 (0xA3) ready`; the tag prints `# tag 1 ready, 4 anchors`, then 12 results: anchors 1–3 12/12, anchor 4 11/12 (only the first cycle missed). The display node received all 12 results with 4 ranges. Boards lying next to each other: anchors 1–3 0.00–0.25 m, anchor 4 0.00–0.47 m (uncalibrated). |
 | 2026-10-29 | **`anchor_3` added and verified.** New board `SER=030ADFF0` (COM16) assigned to `anchor_3`, `UWB_NUM_ANCHORS` = 3, added to `default_envs`. Flashed `anchor_3`, reflashed `tag_1`. 22 s capture after a simultaneous reset: `anchor_3` prints `DEVICE ID: deca0302`, `XTRIM OTP READ FAIL`, `# anchor 3 (0xA2) ready`; the tag prints `# tag 1 ready, 3 anchors`, then 12 results: anchor 1 11/12, anchor 2 12/12, anchor 3 12/12. All anchors print the reports (`mask:7`), and the display node received all 12 results with 3 ranges. Boards lying next to each other: 0.00–0.32 m, many exactly 0.00 (uncalibrated). |

@@ -117,9 +117,30 @@
 #endif
 // Tag sends a status packet this often while it has no beacon sync.
 #define ESPNOW_STATUS_MS 1000
-// Display node shows results of this tag.
+// The OLED shows this tag. The display node forwards every tag over serial;
+// a tag with its own OLED shows itself.
 #ifndef DISPLAY_TAG_ID
+#ifdef TAG_ID
+#define DISPLAY_TAG_ID TAG_ID
+#else
 #define DISPLAY_TAG_ID 1
+#endif
+#endif
+
+// ---------------------------------------------------------------------------
+// Position (display node): anchor coordinates in cm, one {x, y, z} per
+// anchor in ANCHOR_ID order. z is the antenna height above the floor.
+// PLACEHOLDER until the anchors are placed and measured: the corners of a
+// 3 m x 3 m square, all at 0 cm. Replace with the real values, then
+// reflash only the display node.
+// ---------------------------------------------------------------------------
+#ifndef UWB_ANCHOR_POSITIONS_CM
+#define UWB_ANCHOR_POSITIONS_CM {{0, 0, 0}, {300, 0, 0}, {300, 300, 0}, {0, 300, 0}}
+#endif
+// Assumed antenna height of the tags. Ranges are projected onto the
+// horizontal plane with it before the 2D solve.
+#ifndef UWB_TAG_HEIGHT_CM
+#define UWB_TAG_HEIGHT_CM 0
 #endif
 
 // ---------------------------------------------------------------------------

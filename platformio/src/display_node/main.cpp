@@ -1,32 +1,44 @@
 /*
-  Display node: no UWB. Receives the tag's ranging results over ESP-NOW and
-  shows them on the OLED. Built for the Makerfabs "ESP32 UWB Pro with
-  Display" (DWM1000) board, whose UWB chip cannot range with the DW3000
+  Display node: no UWB. Receives the ranging results of every tag over
+  ESP-NOW and is the interface to the PC: each result goes out on USB serial
+  as the same JSON line the tag prints, followed by the tag's 2D position.
+  The OLED shows tag DISPLAY_TAG_ID. Built for the Makerfabs "ESP32 UWB Pro
+  with Display" (DWM1000) board, whose UWB chip cannot range with the DW3000
   boards, but any ESP32 with an SSD1306 works.
-
-  Received results are also printed as the same JSON lines the tag prints.
 */
 #include <Arduino.h>
 #include <esp_now.h>
+#include <freertos/queue.h>
 
 #include "../espnow/espnow_link.h"
 #include "config.h"
 #include "espnow_protocol.h"
+#include "position.h"
 #include "ranging_result.h"
 
 #ifndef HAS_DISPLAY
 #error "display_node needs -DHAS_DISPLAY"
 #endif
 
-// The receive callback runs in the WiFi task; it only copies the packet.
-static portMUX_TYPE rx_lock = portMUX_INITIALIZER_UNLOCKED;
-static EspNowPacket rx_packet;
-static volatile bool rx_pending = false;
+// Packets of several tags can arrive within a few ms; the receive callback
+// runs in the WiFi task and only queues them.
+#define RX_QUEUE_LEN 8
 
-static uint32_t last_rx_ms = 0;
-static bool ever_rx = false;
-static bool tag_synced = false;
-static uint8_t last_beacon = 0;
+// Tag IDs are 1..UWB_MAX_TAGS; index 0 is unused.
+#define TAG_SLOTS (UWB_MAX_TAGS + 1)
+
+static QueueHandle_t rx_queue;
+static volatile uint32_t rx_dropped = 0;
+
+struct TagState
+{
+    uint32_t last_rx_ms;
+    bool ever_rx;
+    bool synced;
+    uint8_t last_beacon;
+};
+
+static TagState tags[TAG_SLOTS];
 
 static void on_receive(const uint8_t *mac, const uint8_t *data, int len)
 {
@@ -39,22 +51,54 @@ static void on_receive(const uint8_t *mac, const uint8_t *data, int len)
 
     const EspNowPacket *p = (const EspNowPacket *)data;
 
-    if (p->magic != ESPNOW_MAGIC || p->version != ESPNOW_VERSION || p->tag_id != DISPLAY_TAG_ID)
+    if (p->magic != ESPNOW_MAGIC || p->version != ESPNOW_VERSION || p->tag_id < 1 || p->tag_id >= TAG_SLOTS)
     {
         return;
     }
 
-    portENTER_CRITICAL(&rx_lock);
-    rx_packet = *p;
-    rx_pending = true;
-    portEXIT_CRITICAL(&rx_lock);
+    if (xQueueSend(rx_queue, p, 0) != pdTRUE)
+    {
+        rx_dropped++;
+    }
+}
+
+// Prints the position after the ranges line:
+//   {"tag":1,"seq":12,"pos":{"x":1.23,"y":0.45,"anchors":4,"rms":0.05}}
+// or "pos":null if fewer than 3 anchors answered.
+static void position_sink(const RangingResult &r)
+{
+    Position pos;
+    bool ok = position_solve(r, pos);
+
+    if (ok)
+    {
+        Serial.printf("{\"tag\":%u,\"seq\":%u,\"pos\":{\"x\":%.2f,\"y\":%.2f,\"anchors\":%u,\"rms\":%.2f}}\r\n",
+                      r.tag_id, r.sequence, pos.x_m, pos.y_m, pos.num_anchors, pos.rms_m);
+    }
+    else
+    {
+        Serial.printf("{\"tag\":%u,\"seq\":%u,\"pos\":null}\r\n", r.tag_id, r.sequence);
+    }
+
+    if (r.tag_id == DISPLAY_TAG_ID)
+    {
+        display_set_position(ok, pos.x_m, pos.y_m, r.time_ms);
+    }
 }
 
 static void handle_packet(const EspNowPacket &p, uint32_t now_ms)
 {
-    last_rx_ms = now_ms;
-    ever_rx = true;
-    tag_synced = p.flags & ESPNOW_FLAG_SYNCED;
+    TagState &t = tags[p.tag_id];
+    bool synced = p.flags & ESPNOW_FLAG_SYNCED;
+
+    if (!t.ever_rx || synced != t.synced)
+    {
+        Serial.printf("# tag %u %s\r\n", p.tag_id, synced ? "synced" : "no beacon");
+    }
+
+    t.last_rx_ms = now_ms;
+    t.ever_rx = true;
+    t.synced = synced;
 
     if (p.type != ESPNOW_TYPE_RESULT)
     {
@@ -74,27 +118,28 @@ static void handle_packet(const EspNowPacket &p, uint32_t now_ms)
         r.range_cm[i] = p.range_cm[i];
     }
 
-    last_beacon = p.beacon_seq;
+    t.last_beacon = p.beacon_seq;
     result_publish(r);
 }
 
 static void update_header(uint32_t now_ms)
 {
+    const TagState &t = tags[DISPLAY_TAG_ID];
     char text[24];
 
-    if (!ever_rx || now_ms - last_rx_ms > OLED_STALE_MS)
+    if (!t.ever_rx || now_ms - t.last_rx_ms > OLED_STALE_MS)
     {
         snprintf(text, sizeof(text), "TAG %d  no signal", DISPLAY_TAG_ID);
     }
-    else if (!tag_synced)
+    else if (!t.synced)
     {
         snprintf(text, sizeof(text), "TAG %d  no beacon", DISPLAY_TAG_ID);
     }
     else
     {
-        snprintf(text, sizeof(text), "TAG %d  b%u  %lu.%lus", DISPLAY_TAG_ID, last_beacon,
-                 (unsigned long)((now_ms - last_rx_ms) / 1000),
-                 (unsigned long)((now_ms - last_rx_ms) % 1000 / 100));
+        snprintf(text, sizeof(text), "TAG %d  b%u  %lu.%lus", DISPLAY_TAG_ID, t.last_beacon,
+                 (unsigned long)((now_ms - t.last_rx_ms) / 1000),
+                 (unsigned long)((now_ms - t.last_rx_ms) % 1000 / 100));
     }
 
     display_set_header(text);
@@ -104,7 +149,10 @@ void setup()
 {
     Serial.begin(115200);
 
+    rx_queue = xQueueCreate(RX_QUEUE_LEN, sizeof(EspNowPacket));
+
     serial_sink_init();
+    result_sink_add(position_sink);
     display_sink_init();
 
     if (espnow_link_begin())
@@ -112,19 +160,23 @@ void setup()
         esp_now_register_recv_cb(on_receive);
     }
 
-    Serial.printf("# display node ready, showing tag %d\r\n", DISPLAY_TAG_ID);
+    Serial.printf("# display node ready, forwarding all tags, OLED shows tag %d\r\n", DISPLAY_TAG_ID);
 }
 
 void loop()
 {
-    if (rx_pending)
+    EspNowPacket p;
+    static uint32_t reported_dropped = 0;
+
+    while (xQueueReceive(rx_queue, &p, 0) == pdTRUE)
     {
-        EspNowPacket p;
-        portENTER_CRITICAL(&rx_lock);
-        p = rx_packet;
-        rx_pending = false;
-        portEXIT_CRITICAL(&rx_lock);
         handle_packet(p, millis());
+    }
+
+    if (rx_dropped != reported_dropped)
+    {
+        reported_dropped = rx_dropped;
+        Serial.printf("# rx queue full, %lu packets dropped\r\n", (unsigned long)reported_dropped);
     }
 
     uint32_t now_ms = millis();

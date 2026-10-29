@@ -39,6 +39,9 @@ void serial_sink_init(void);
 bool display_sink_init(void);
 // First line of the screen, e.g. "TAG 1  beacon 23".
 void display_set_header(const char *text);
+// Position line below the anchor rows (only drawn with 4+ anchors, where
+// the rows are small). time_ms is when the result was received.
+void display_set_position(bool valid, float x_m, float y_m, uint32_t time_ms);
 // Redraws at most every OLED_REFRESH_MS. Pass may_draw = false to skip this
 // call, e.g. when the tag's ranging slot is about to start.
 void display_tick(uint32_t now_ms, bool may_draw);

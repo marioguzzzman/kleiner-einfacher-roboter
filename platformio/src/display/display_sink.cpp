@@ -1,5 +1,5 @@
 // OLED output: a header line plus one row per anchor with distance (m) and
-// age of the last good reading. Used by the display node (results arrive
+// age of the last good reading, for tag DISPLAY_TAG_ID only. Used by the display node (results arrive
 // over ESP-NOW) and by any DW3000 board built with -DHAS_DISPLAY.
 #ifdef HAS_DISPLAY
 
@@ -21,9 +21,18 @@ static int16_t last_cm[UWB_MAX_ANCHORS];
 static uint32_t last_ok_ms[UWB_MAX_ANCHORS];
 static bool ever_ok[UWB_MAX_ANCHORS];
 static uint32_t last_draw_ms = 0;
+static bool pos_valid = false;
+static float pos_x_m;
+static float pos_y_m;
+static uint32_t pos_ms;
 
 static void display_sink(const RangingResult &r)
 {
+    if (r.tag_id != DISPLAY_TAG_ID)
+    {
+        return;
+    }
+
     num_anchors = r.num_anchors;
 
     for (int i = 0; i < r.num_anchors; i++)
@@ -112,6 +121,20 @@ static void draw(uint32_t now_ms)
         }
     }
 
+    if (!big_rows && num_anchors <= 4)
+    {
+        display.setCursor(0, 54);
+
+        if (pos_valid && now_ms - pos_ms <= OLED_STALE_MS)
+        {
+            display.printf("X%6.2f  Y%6.2f m", pos_x_m, pos_y_m);
+        }
+        else
+        {
+            display.print("X   ---  Y   ---");
+        }
+    }
+
     display.display();
 }
 
@@ -130,6 +153,18 @@ bool display_sink_init(void)
     result_sink_add(display_sink);
     draw(millis());
     return true;
+}
+
+void display_set_position(bool valid, float x_m, float y_m, uint32_t time_ms)
+{
+    // A failed solve keeps the last good fix; it shows "---" once stale.
+    if (valid)
+    {
+        pos_valid = true;
+        pos_x_m = x_m;
+        pos_y_m = y_m;
+        pos_ms = time_ms;
+    }
 }
 
 void display_set_header(const char *text)
