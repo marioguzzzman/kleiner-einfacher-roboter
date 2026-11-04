@@ -34,8 +34,8 @@
 
 // On-air short address of anchor n (1-based). Upstream uses 0xA0..0xA7.
 // Anchor 1 (0xA0) is the master that broadcasts the TDMA beacon.
-#define UWB_ANCHOR_ADDR_BASE  0xA0
-#define UWB_ANCHOR_ADDR(n)    (UWB_ANCHOR_ADDR_BASE + ((n) - 1))
+#define UWB_ANCHOR_ADDR_BASE 0xA0
+#define UWB_ANCHOR_ADDR(n) (UWB_ANCHOR_ADDR_BASE + ((n) - 1))
 #define UWB_MASTER_ANCHOR_ADDR UWB_ANCHOR_ADDR(1)
 
 // Delay (UWB microseconds) between the tag's poll and the response of the
@@ -50,7 +50,7 @@
 #error "ANCHOR_ID out of range: raise UWB_NUM_ANCHORS in config.h when adding anchors"
 #endif
 #define UWB_ANCHOR_INDEX (ANCHOR_ID - 1)
-#define UWB_SELF_ADDR    UWB_ANCHOR_ADDR(ANCHOR_ID)
+#define UWB_SELF_ADDR UWB_ANCHOR_ADDR(ANCHOR_ID)
 #endif
 
 // ---------------------------------------------------------------------------
@@ -72,7 +72,7 @@
 #error "TAG_ID out of range for the TDMA frame"
 #endif
 // On-air address and slot index are 0-based like upstream (TAG_ID 1 -> 0).
-#define UWB_TAG_SLOT  (TAG_ID - 1)
+#define UWB_TAG_SLOT (TAG_ID - 1)
 #define UWB_SELF_ADDR UWB_TAG_SLOT
 #endif
 
@@ -135,7 +135,7 @@
 // reflash only the display node.
 // ---------------------------------------------------------------------------
 #ifndef UWB_ANCHOR_POSITIONS_CM
-#define UWB_ANCHOR_POSITIONS_CM {{0, 0, 0}, {300, 0, 0}, {300, 300, 0}, {0, 300, 0}}
+#define UWB_ANCHOR_POSITIONS_CM {{0, 0, 0}, {150, 0, 0}, {150, 80, 0}, {20, 80, 0}}
 #endif
 // Assumed antenna height of the tags. Ranges are projected onto the
 // horizontal plane with it before the 2D solve.
