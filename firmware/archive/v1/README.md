@@ -316,7 +316,7 @@ For detailed information, see the docs folder:
 
 ## License
 
-No license for now. All rights reserved.
+Firmware and software: MIT, see the root [LICENSE](../../../LICENSE). Hardware design files: CERN-OHL-S v2, see [LICENSE-HARDWARE](../../../LICENSE-HARDWARE).
 
 ---
 

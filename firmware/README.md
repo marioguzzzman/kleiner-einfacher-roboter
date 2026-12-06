@@ -1,14 +1,15 @@
 # v2 — ESP32-C3 SuperMini rebuild (walk + obstacle-stop + voice)
 
 Second generation of the Little Dog quadruped. Same 3D body as
-[v1](../v1/), but rebuilt around an **ESP32-C3 SuperMini** and given a
+[v1](archive/v1/), but rebuilt around an **ESP32-C3 SuperMini** and given a
 **synthesized voice** (a dial-up-modem "handshake") via an I2S amplifier.
 Electronics bring-up is **complete and verified** — the robot trots, freezes
-when something comes within 10 cm, and "speaks" when it stops.
+when something comes within 10 cm, and "speaks" when it stops. It now runs on
+the custom carrier board **[v4a](../hardware/pcb/v4a/)**.
 
 > Full wiring (ASCII schematic, power rails, common-ground star) and the
-> debugging lessons live in **[docs/HANDOFF_WIRING.md](docs/HANDOFF_WIRING.md)**
-> and **[docs/HANDOFF_LEARNINGS.md](docs/HANDOFF_LEARNINGS.md)**. Read those first.
+> debugging lessons live in **[docs/HANDOFF_WIRING.md](../docs/HANDOFF_WIRING.md)**
+> and **[docs/HANDOFF_LEARNINGS.md](../docs/HANDOFF_LEARNINGS.md)**. Read those first.
 
 ---
 
@@ -35,7 +36,7 @@ when something comes within 10 cm, and "speaks" when it stops.
 
 Power: PCA9685 **VCC ← 3.3 V** (logic) and **V+ ← 5 V** (servos) are separate.
 MAX98357A **SD → 3.3 V** (enable), **GAIN → GND** (15 dB). **All grounds common**,
-including the bench supply's negative. See the schematic in `docs/`.
+including the bench supply's negative. See the schematic in [`docs/`](../docs/).
 
 ---
 
@@ -49,9 +50,9 @@ modem-handshake voice on the stop edge. Tunables at the top: `g_volume`,
 | Sketch | Purpose |
 |--------|---------|
 | `little_dog_walk/` | ⭐ main: walk + obstacle-stop + modem voice |
-| `little_dog_test_1/` | full 5-part test (center → per-leg → trot → distance → chirp) |
-| `little_dog_test_v2/` | flag-based staged test (`TEST_LEGS/DISTANCE/AUDIO`) |
-| `obstacle_stop/` | earlier walk+stop demo with a simple two-tone chirp |
+| `tests/little_dog_test_1/` | full 5-part test (center → per-leg → trot → distance → chirp) |
+| `tests/little_dog_test_v2/` | flag-based staged test (`TEST_LEGS/DISTANCE/AUDIO`) |
+| `examples/obstacle_stop/` | earlier walk+stop demo with a simple two-tone chirp |
 | `diagnostics/esp32_alive/` | bare MCU sanity + LED blink |
 | `diagnostics/motors_only/` | PCA9685 + servo sweep in isolation |
 | `diagnostics/hold_center/` | park servos, measure holding current |
@@ -61,6 +62,10 @@ modem-handshake voice on the stop edge. Tunables at the top: `g_volume`,
 
 The `diagnostics/` sketches exist so each subsystem can be verified alone —
 invaluable when something doesn't work (see the learnings doc).
+
+`experiments/esp_now/` holds the ESP-NOW radio experiments (two-board
+ping-pong, proximity-to-servo, and the vvvv link). Old firmware generations
+live in `archive/` (`v0/` first sketch, `v1/` Feather ESP32 V2 robot).
 
 ---
 
@@ -74,11 +79,29 @@ Arduino IDE → Tools → Board → *esp32* → **ESP32C3 Dev Module**, then
 
 CLI equivalent:
 ```bash
+# run from the repository root
 arduino-cli compile --fqbn esp32:esp32:esp32c3:CDCOnBoot=cdc firmware/little_dog_walk
 arduino-cli upload  -p COM3 --fqbn esp32:esp32:esp32c3:CDCOnBoot=cdc firmware/little_dog_walk
 ```
 Libraries: **Adafruit PWM Servo Driver** (+ Adafruit BusIO). I2S uses the
 built-in ESP32 `driver/i2s.h`.
+
+### If the COM port keeps dropping / won't upload
+
+The SuperMini uses **native USB CDC**, so every reset re-enumerates the port —
+it can appear to go "in and out," and the COM number hops on replug
+(seen as COM3 / COM5 / COM9). If a normal upload can't catch it, **force
+download mode** — this holds a stable port that doesn't run user code:
+
+1. **Hold BOOT** (GPIO9) — keep holding.
+2. While holding BOOT, **tap RESET** once, release RESET.
+3. **Release BOOT.** Now upload. Tap RESET again afterward to run the sketch.
+
+The order matters — BOOT must be held *across* the reset pulse; pressing both
+together does nothing. (One-button boards: hold BOOT while plugging in the USB.)
+
+Note: **`USB CDC On Boot`** is a *compile-time* option — toggling it in the menu
+does nothing until you flash a sketch built with it enabled.
 
 ---
 
@@ -93,5 +116,5 @@ built-in ESP32 `driver/i2s.h`.
 
 Bring-up done. Remaining before a proper directional gait:
 **verify the leg map** (which PCA9685 channel drives which physical leg, and swing
-direction) — run `little_dog_test_1` Part 2 and watch. Then add per-servo
-direction sign + per-leg center trim. See `docs/HANDOFF_LEARNINGS.md`.
+direction) — run `tests/little_dog_test_1` Part 2 and watch. Then add per-servo
+direction sign + per-leg center trim. See [`docs/HANDOFF_LEARNINGS.md`](../docs/HANDOFF_LEARNINGS.md).

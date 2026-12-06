@@ -1,81 +1,83 @@
-# Mini Robot Swarm Unit — "Little Dog"
+# Mini Robot Swarm Unit: "Little Dog"
 
-A small 3D-printed quadruped robot, built as one unit of a larger robotic swarm.
-Each unit senses its surroundings, moves on four servo legs, and (from v2 onward)
-has a synthesized "voice." This repository holds **two hardware/firmware
-generations** of the same physical robot plus the **shared** mechanical body and
-carrier PCB.
+A small 3D-printed quadruped robot. Each unit senses its surroundings, moves on
+four servo legs, and has a synthesized "voice." A two-board ESP-NOW broadcast
+link between units has been demonstrated; there is no mesh or multi-robot
+coordination in the code yet.
 
-> The 3D body and the carrier PCB are common to both generations — only the
-> microcontroller board and the firmware changed between v1 and v2.
-
----
-
-## Two generations
-
-| | **v1** | **v2** |
-|---|--------|--------|
-| Folder | [`v1/`](v1/) | [`v2/`](v2/) |
-| MCU | Adafruit Feather ESP32 V2 | ESP32-C3 SuperMini |
-| Servos | 4× MG90S | 4× MS18 (SG90-class) |
-| Sensing | HC-SR04 ultrasonic | HC-SR04 ultrasonic (+ 1k/2k echo divider) |
-| Audio | — | MAX98357A I2S amp + speaker ("modem voice") |
-| Behavior | pose-based (sit / wave / walk / lay down) | trot + obstacle-stop (<10 cm) + voice on stop |
-| I2C pins | GPIO21/22 | GPIO6/7 |
-| Status | Phase 1 baseline | **electronics bring-up complete** |
-
-**v2 is a continuation of v1**, not a separate project — same robot, new brain.
+**Current robot:** v2 firmware ([`firmware/`](firmware/)) on the v4a carrier
+board ([`hardware/pcb/v4a/`](hardware/pcb/v4a/)). Next step: a MuJoCo walking
+simulation ([`simulation/`](simulation/)).
 
 ---
 
 ## Repository layout
 
+The repo is organized by kind of work. The current version of each part sits at
+the top of its folder; older versions live in an `archive/` folder next to it.
+
 ```
 kleiner-einfacher-roboter/
-├── README.md                       ← you are here
-├── LICENSE
-├── robot_dog_pcb/                   KiCad carrier PCB          (SHARED)
-├── little_robot_original_3d_stl/    printable body/legs/cover  (SHARED)
-├── platformio/   UWB ranging: DW3000 anchor + tag, ESP-NOW OLED display
-├── v1/   Feather ESP32 V2, pose-based
-│   ├── README.md
-│   ├── docs/          hardware.md · setup.md · code_explanation.md
-│   └── src/           robot_dog.ino
-└── v2/   ESP32-C3 SuperMini, walk + sensor + voice
-    ├── README.md
-    ├── firmware/
-    │   ├── little_dog_walk/     ⭐ main program (walk + stop + voice)
-    │   ├── little_dog_test_1/   full 5-part functionality test
-    │   ├── little_dog_test_v2/  flag-based staged test
-    │   ├── obstacle_stop/       walk + stop demo (simple chirp)
-    │   └── diagnostics/         per-subsystem isolation sketches
-    └── docs/          HANDOFF_WIRING.md · HANDOFF_LEARNINGS.md
+├── firmware/                  robot firmware (Arduino, ESP32-C3 SuperMini)
+│   ├── little_dog_walk/       ⭐ main program: walk + obstacle-stop + voice
+│   ├── tests/                 full-robot test sketches
+│   ├── examples/              smaller demos (obstacle_stop)
+│   ├── diagnostics/           one sketch per subsystem (motors, distance, audio, mic…)
+│   ├── experiments/esp_now/   ESP-NOW radio experiments (ping-pong, vvvv link…)
+│   └── archive/               v0 first sketch, v1 Feather ESP32 V2 robot
+├── hardware/
+│   ├── pcb/v4a/               ⭐ current KiCad carrier board (+ WIRING_GUIDE.md, production files)
+│   ├── pcb/archive/           original and v3 boards
+│   └── body/                  printable STL files: body, legs, cover
+├── simulation/mujoco/         MuJoCo simulation (in progress)
+├── docs/                      wiring handoff, learnings, recommendations
+├── platformio/                UWB positioning: DW3000 anchors + tags, ESP-NOW display node
+└── vl/                        vvvv patches (DW3000, serial port)
 ```
+
+Snapshots of earlier states are kept as git tags (`v2` = the repo before this
+reorganization).
 
 ---
 
-## Shared hardware
+## Robot generations
 
-- **Body:** `little_robot_original_3d_stl/` — `main_body.stl`, `leg.stl`, `cover.stl`.
-  Based on the [Cobot Four-Servo-Legs Robot](https://makerworld.com/en/models/523448-cobot-four-servo-legs-and-distance-sensor-robot) on MakerWorld.
-- **Carrier PCB:** `robot_dog_pcb/` — KiCad project (schematic, board, `.pdf` export).
-  Modules mount as pluggable headers on the carrier.
+| | **v1** (archived) | **v2** (current) |
+|---|--------|--------|
+| Folder | [`firmware/archive/v1/`](firmware/archive/v1/) | [`firmware/`](firmware/) |
+| MCU | Adafruit Feather ESP32 V2 | ESP32-C3 SuperMini |
+| Servos | 4× MG90S | 4× MS18 (SG90-class) |
+| Sensing | HC-SR04 ultrasonic | HC-SR04 ultrasonic (+ 1k/2k echo divider) |
+| Audio | none | MAX98357A I2S amp + speaker ("modem voice") |
+| Behavior | pose-based (sit / wave / walk / lay down) | trot + obstacle-stop (<10 cm) + voice on stop |
+| I2C pins | GPIO21/22 | GPIO6/7 |
+| Board | perfboard | custom carrier PCB **v4a** |
+
+v2 is a continuation of v1, not a separate project: same body, new brain.
 
 ---
 
 ## Getting started
 
-- Building the **current** robot → see **[v2/README.md](v2/)** and
-  [v2/docs/HANDOFF_WIRING.md](v2/docs/HANDOFF_WIRING.md) for the full wiring schematic.
-- The **original** design → see **[v1/README.md](v1/)**.
-- **UWB distance ranging** (Makerfabs ESP32 UWB DW3000 anchors + tag) → see
-  **[platformio/README.md](platformio/)**.
+- **Build and flash the current robot:** [firmware/README.md](firmware/README.md),
+  then [docs/HANDOFF_WIRING.md](docs/HANDOFF_WIRING.md) for the full wiring.
+- **The carrier board:** [hardware/pcb/v4a/](hardware/pcb/v4a/) (KiCad project,
+  PDF, [WIRING_GUIDE.md](hardware/pcb/v4a/WIRING_GUIDE.md), production files).
+- **Print the body:** [hardware/body/](hardware/body/) (`main_body.stl`, `leg.stl`,
+  `cover.stl`), based on the
+  [Cobot Four-Servo-Legs Robot](https://makerworld.com/en/models/523448-cobot-four-servo-legs-and-distance-sensor-robot) on MakerWorld.
+- **UWB distance ranging** (Makerfabs ESP32 UWB DW3000 anchors + tag):
+  [platformio/README.md](platformio/README.md).
+- **The original design:** [firmware/archive/v1/README.md](firmware/archive/v1/README.md).
 
 ---
 
 ## License
 
-See [LICENSE](LICENSE). (Original note: all rights reserved.)
+- **Firmware and software:** MIT, see [LICENSE](LICENSE).
+- **Hardware design files** (schematics, PCB layout, fabrication outputs):
+  CERN-OHL-S v2, see [LICENSE-HARDWARE](LICENSE-HARDWARE).
+- **Documentation:** CC BY-SA 4.0.
 
 ## Credits
 
