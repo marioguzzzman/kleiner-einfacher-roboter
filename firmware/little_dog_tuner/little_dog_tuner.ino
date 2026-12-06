@@ -4,9 +4,14 @@
  * Same robot behavior as little_dog_walk (crawl / trot, obstacle-stop, modem
  * voice), but every setting can be changed live from a web page.
  *
+ *   0. Copy secrets.example.h to secrets.h and fill it in (secrets.h stays
+ *      on your computer: git ignores it).
  *   1. Upload, open the Serial Monitor (115200) to see it start.
- *   2. On your phone, join the WiFi network  "LittleDog"  (password: littledog).
- *   3. Open  http://192.168.4.1  in the browser.
+ *   2. Open the page, either way:
+ *      - home WiFi (if set in secrets.h): http://littledog.local, or the IP
+ *        printed in the Serial Monitor. This is the way the PC voice bridge
+ *        (integrations/xiaozhi) reaches the robot.
+ *      - the robot's own WiFi "LittleDog" (always on): http://192.168.4.1
  *
  * The robot boots standing still. Press WALK on the page to start.
  * SAVE stores the current settings in the ESP32's flash (kept after restart),
@@ -24,12 +29,19 @@
 #include <Adafruit_PWMServoDriver.h>
 #include <WiFi.h>
 #include <WebServer.h>
+#include <ESPmDNS.h>
 #include <Preferences.h>
 #include "driver/i2s.h"
 
-// ---------- WiFi ----------
+// ---------- WiFi (passwords live in secrets.h, which git ignores) ----------
+#if __has_include("secrets.h")
+#include "secrets.h"
+#else
+#error "Copy secrets.example.h to secrets.h (same folder) and fill in your WiFi details."
+#endif
 const char* AP_SSID = "LittleDog";
-const char* AP_PASS = "littledog";      // at least 8 characters
+#define HOSTNAME "littledog"            // -> http://littledog.local
+#define HOME_WIFI_TIMEOUT_MS 10000
 
 // ---------- pins ----------
 #define PIN_TRIG 0
@@ -49,6 +61,7 @@ Adafruit_PWMServoDriver pwm = Adafruit_PWMServoDriver(0x40);
 // Safety limits for the sliders (PWM ticks; 1 tick ~ 4.9 us, ~0.9 deg on an SG90)
 #define SWING_MAX 100
 #define TRIM_MAX   40
+#define SIT_FRONT_MAX 60
 
 // ---------- leg map (measured 2026-12-06 with diagnostics/leg_map) ----------
 const int LEG_BL = 0;
@@ -68,8 +81,11 @@ struct Settings {
   bool obstacle;    // obstacle-stop on/off
   bool voice;       // modem voice on stop on/off
   int  volume;      // 0..100
+  // Added later: keep new fields at the end so older saved settings still load.
+  int  sitRear;     // sit: how far the back legs swing forward (ticks, bigger = lower rear)
+  int  sitFront;    // sit: front legs (+ forward / - back)
 };
-const Settings DEFAULTS = { 60, 180, 900, 350, {0, 0, 0, 0}, true, true, true, 100 };
+const Settings DEFAULTS = { 60, 180, 900, 350, {0, 0, 0, 0}, true, true, true, 100, 60, 0 };
 Settings S = DEFAULTS;
 #define SETTINGS_VERSION 1
 
@@ -238,11 +254,53 @@ int  pushFrom[4];
 
 void resetGait() { gaitStep = 0; stepStarted = false; }
 
+// ---------- sit pose ----------
+// The legs only swing forward/back, so "sit" swings the back legs forward
+// under the body: the rear drops, the front stays up. Both angles are
+// sliders on the page (S.sitRear, S.sitFront).
+bool sitting = false;
+
+void sitPose() {
+  setLeg(LEG_BL, S.sitRear);
+  setLeg(LEG_BR, S.sitRear);
+  setLeg(LEG_FL, S.sitFront);
+  setLeg(LEG_FR, S.sitFront);
+}
+
+// ---------- direction ----------
+// Each side gets its own direction: both +1 walks forward, both -1 walks
+// backward, opposite signs turn on the spot (like a tank).
+enum Move { FORWARD, BACKWARD, LEFT, RIGHT };
+Move moveDir = FORWARD;
+const char* MOVE_NAMES[4] = { "forward", "backward", "left", "right" };
+int stepsLeft = -1;        // full gait cycles left; -1 = keep going until STOP
+
+int sideDir(int ch) {
+  bool leftSide = (ch == LEG_BL || ch == LEG_FL);
+  switch (moveDir) {
+    case BACKWARD: return -1;
+    case LEFT:     return leftSide ? -1 : +1;
+    case RIGHT:    return leftSide ? +1 : -1;
+    default:       return +1;
+  }
+}
+
+void stopWalking() { walking = false; stepsLeft = -1; centerAll(); resetGait(); }
+
+// Called at the end of each full gait cycle.
+void cycleDone() {
+  if (stepsLeft > 0 && --stepsLeft == 0) stopWalking();
+}
+
 void updateGait() {
   unsigned long now = millis();
   if (S.crawl) {
     if (gaitStep < 4) {
-      if (!stepStarted) { setLeg(CRAWL_ORDER[gaitStep], S.swing); stepT0 = now; stepStarted = true; }
+      if (!stepStarted) {
+        int ch = CRAWL_ORDER[gaitStep];
+        setLeg(ch, sideDir(ch) * S.swing);
+        stepT0 = now; stepStarted = true;
+      }
       if (now - stepT0 >= (unsigned long)S.legStepMs) { gaitStep++; stepStarted = false; }
     } else {
       if (!stepStarted) {
@@ -252,17 +310,20 @@ void updateGait() {
       unsigned long t = now - stepT0;
       if (t > (unsigned long)S.pushMs) t = S.pushMs;
       for (int c = 0; c < 4; c++)
-        setLeg(c, pushFrom[c] + (long)(-S.swing - pushFrom[c]) * (long)t / S.pushMs);
-      if (t >= (unsigned long)S.pushMs) { gaitStep = 0; stepStarted = false; }
+        setLeg(c, pushFrom[c] + (long)(-sideDir(c) * S.swing - pushFrom[c]) * (long)t / S.pushMs);
+      if (t >= (unsigned long)S.pushMs) { gaitStep = 0; stepStarted = false; cycleDone(); }
     }
   } else {
     if (!stepStarted) {
       int s = (gaitStep == 0) ? S.swing : -S.swing;
-      setLeg(LEG_BL,  s); setLeg(LEG_FR,  s);
-      setLeg(LEG_BR, -s); setLeg(LEG_FL, -s);
+      setLeg(LEG_BL,  s * sideDir(LEG_BL)); setLeg(LEG_FR,  s * sideDir(LEG_FR));
+      setLeg(LEG_BR, -s * sideDir(LEG_BR)); setLeg(LEG_FL, -s * sideDir(LEG_FL));
       stepT0 = now; stepStarted = true;
     }
-    if (now - stepT0 >= (unsigned long)S.trotMs) { gaitStep ^= 1; stepStarted = false; }
+    if (now - stepT0 >= (unsigned long)S.trotMs) {
+      gaitStep ^= 1; stepStarted = false;
+      if (gaitStep == 0) cycleDone();
+    }
   }
 }
 
@@ -273,9 +334,11 @@ Preferences prefs;
 
 void loadSettings() {
   prefs.begin("littledog", true);
-  if (prefs.getInt("ver", 0) == SETTINGS_VERSION &&
-      prefs.getBytesLength("s") == sizeof(Settings)) {
-    prefs.getBytes("s", &S, sizeof(Settings));
+  size_t len = prefs.getBytesLength("s");
+  // A shorter save comes from an older firmware: load what it has, the newer
+  // fields at the end keep their defaults.
+  if (prefs.getInt("ver", 0) == SETTINGS_VERSION && len > 0 && len <= sizeof(Settings)) {
+    prefs.getBytes("s", &S, len);
     Serial.println("Settings loaded from flash.");
   } else {
     Serial.println("No saved settings, using defaults.");
@@ -327,12 +390,16 @@ const char PAGE[] PROGMEM = R"HTML(<!DOCTYPE html>
 <div id="status">connecting...</div>
 <div class="row"><button class="go" onclick="cmd('walk')">WALK</button>
 <button class="stop" onclick="cmd('stop')">STOP</button>
-<button onclick="cmd('center')">CENTER</button></div>
+<button onclick="cmd('center')">CENTER</button>
+<button onclick="cmd('sit')">SIT</button></div>
+<div class="row"><button onclick="cmd('left')">&#8630; LEFT</button>
+<button onclick="cmd('back')">&#9660; BACK</button>
+<button onclick="cmd('right')">RIGHT &#8631;</button></div>
 
 <div class="card"><h2>Gait</h2>
  <div class="row seg"><button id="g1" onclick="set('crawl',1)">crawl</button>
  <button id="g0" onclick="set('crawl',0)">trot</button></div>
- <div class="hint">Crawl walks forward: each leg swings forward one at a time, then all four push back together.
+ <div class="hint">Crawl walks: each leg swings one at a time, then all four push together. LEFT / RIGHT turn on the spot (one side forward, the other back).
  Trot swings diagonal legs together (rocks in place).</div>
  <div class="row"><label>Step size</label><input type="range" id="swing" min="10" max="100"><span class="val" id="swing_v"></span></div>
  <div class="hint">How far each leg moves from center. Bigger = longer steps.</div>
@@ -346,6 +413,13 @@ const char PAGE[] PROGMEM = R"HTML(<!DOCTYPE html>
  <div class="row"><label>Trot timing</label><input type="range" id="trotMs" min="100" max="1000" step="10"><span class="val" id="trotMs_v"></span></div>
  <div class="hint">ms between diagonal swings.</div>
  </div>
+</div>
+
+<div class="card"><h2>Sit</h2>
+ <div class="row"><label>Back legs</label><input type="range" id="sitRear" min="0" max="100"><span class="val" id="sitRear_v"></span></div>
+ <div class="hint">How far the back legs swing forward under the body. Bigger = lower rear.</div>
+ <div class="row"><label>Front legs</label><input type="range" id="sitFront" min="-60" max="60"><span class="val" id="sitFront_v"></span></div>
+ <div class="hint">0 = straight. + leans the front legs forward, &minus; back. Moving a slider shows the pose.</div>
 </div>
 
 <div class="card"><h2>Legs: trim + test</h2>
@@ -372,8 +446,8 @@ $('legs').innerHTML=LEGS.map(([n,c])=>
   <button class="small" onclick="leg(${c},-1)">&#9664;</button><button class="small" onclick="leg(${c},0)">&#9679;</button><button class="small" onclick="leg(${c},1)">&#9654;</button></div>`).join('');
 function render(s){
  $('dist').textContent=s.dist<0?'clear':s.dist+' cm';
- $('status').textContent=s.blocked?'stopped: obstacle':(s.walking?'walking':'standing');
- for(const k of ['swing','legStepMs','pushMs','trotMs','volume',...[0,1,2,3].map(i=>'trim'+i)]){
+ $('status').textContent=s.blocked?'stopped: obstacle':(s.walking?({forward:'walking forward',backward:'walking backward',left:'turning left',right:'turning right'}[s.move]||'walking'):(s.sitting?'sitting':'standing'));
+ for(const k of ['swing','legStepMs','pushMs','trotMs','volume','sitRear','sitFront',...[0,1,2,3].map(i=>'trim'+i)]){
   const v=k.startsWith('trim')?s.trim[+k[4]]:s[k];
   if(dragging!==k)$(k).value=v; $(k+'_v').textContent=v;}
  $('obstacle').checked=s.obstacle; $('voice').checked=s.voice;
@@ -407,6 +481,9 @@ String stateJson() {
   String j = "{";
   j += "\"walking\":" + String(walking ? "true" : "false");
   j += ",\"blocked\":" + String(blocked ? "true" : "false");
+  j += ",\"sitting\":" + String(sitting ? "true" : "false");
+  j += ",\"move\":\"" + String(MOVE_NAMES[moveDir]) + "\"";
+  j += ",\"stepsLeft\":" + String(stepsLeft);
   j += ",\"dist\":" + String(lastDist);
   j += ",\"swing\":" + String(S.swing);
   j += ",\"legStepMs\":" + String(S.legStepMs);
@@ -418,6 +495,8 @@ String stateJson() {
   j += ",\"obstacle\":" + String(S.obstacle ? "true" : "false");
   j += ",\"voice\":" + String(S.voice ? "true" : "false");
   j += ",\"volume\":" + String(S.volume);
+  j += ",\"sitRear\":" + String(S.sitRear);
+  j += ",\"sitFront\":" + String(S.sitFront);
   j += "}";
   return j;
 }
@@ -436,6 +515,11 @@ void handleSet() {
   else if (k == "obstacle")  S.obstacle  = (v != 0);
   else if (k == "voice")     S.voice     = (v != 0);
   else if (k == "volume")    { S.volume = constrain(v, 0, 100); applyVolume(); }
+  else if (k == "sitRear" || k == "sitFront") {   // show the pose while adjusting
+    if (k == "sitRear") S.sitRear  = constrain(v, 0, SWING_MAX);
+    else                S.sitFront = constrain(v, -SIT_FRONT_MAX, SIT_FRONT_MAX);
+    walking = false; blocked = false; sitting = true; resetGait(); sitPose();
+  }
   else if (k.startsWith("trim") && k.length() == 5) {
     int ch = k.charAt(4) - '0';
     if (ch >= 0 && ch < 4) {
@@ -448,11 +532,21 @@ void handleSet() {
 
 void handleCmd() {
   String c = server.arg("c");
-  if      (c == "walk")   { walking = true; resetGait(); }
-  else if (c == "stop")   { walking = false; blocked = false; centerAll(); resetGait(); }
-  else if (c == "center") { walking = false; blocked = false; centerAll(); resetGait(); }
+  // walk / back / left / right take an optional n = number of full steps
+  // (e.g. /cmd?c=left&n=3); without n the robot keeps going until STOP.
+  int n = server.hasArg("n") ? constrain(server.arg("n").toInt(), 1, 50) : -1;
+  bool move = true;
+  if      (c == "walk")  moveDir = FORWARD;
+  else if (c == "back")  moveDir = BACKWARD;
+  else if (c == "left")  moveDir = LEFT;
+  else if (c == "right") moveDir = RIGHT;
+  else move = false;
+  if (move) { walking = true; blocked = false; sitting = false; stepsLeft = n; resetGait(); }
+  else if (c == "stop")   { blocked = false; sitting = false; stopWalking(); }
+  else if (c == "center") { blocked = false; sitting = false; stopWalking(); }
+  else if (c == "sit")    { blocked = false; sitting = true; stopWalking(); sitPose(); }
   else if (c == "save")   saveSettings();
-  else if (c == "reset")  { S = DEFAULTS; applyVolume(); centerAll(); resetGait(); }
+  else if (c == "reset")  { S = DEFAULTS; applyVolume(); sitting = false; centerAll(); resetGait(); }
   sendState();
 }
 
@@ -460,7 +554,7 @@ void handleLeg() {
   int ch  = server.arg("ch").toInt();
   int pos = server.arg("pos").toInt();
   if (ch >= 0 && ch < 4) {
-    walking = false; resetGait();
+    walking = false; sitting = false; resetGait();
     setLeg(ch, constrain(pos, -1, 1) * S.swing);
   }
   sendState();
@@ -486,11 +580,32 @@ void setup() {
 
   setupI2S();
 
-  WiFi.mode(WIFI_AP);
+  // The robot's own network "LittleDog" is always on; it also joins your
+  // home WiFi if secrets.h has one (needed for the PC voice bridge).
+  bool useHome = strlen(HOME_WIFI_SSID) > 0;
+  WiFi.mode(useHome ? WIFI_AP_STA : WIFI_AP);
+  WiFi.setHostname(HOSTNAME);
   WiFi.softAP(AP_SSID, AP_PASS);
   // Many ESP32-C3 SuperMini boards have a weak antenna match: full TX power
   // makes the network unstable or invisible. Lower power fixes it.
   WiFi.setTxPower(WIFI_POWER_8_5dBm);
+
+  if (useHome) {
+    Serial.print("Joining home WiFi \""); Serial.print(HOME_WIFI_SSID); Serial.print("\" ");
+    WiFi.begin(HOME_WIFI_SSID, HOME_WIFI_PASS);
+    unsigned long t0 = millis();
+    while (WiFi.status() != WL_CONNECTED && millis() - t0 < HOME_WIFI_TIMEOUT_MS) {
+      delay(250); Serial.print(".");
+    }
+    Serial.println();
+    if (WiFi.status() == WL_CONNECTED) {
+      Serial.print("Home WiFi OK: http://"); Serial.print(WiFi.localIP());
+      Serial.println("  or  http://" HOSTNAME ".local");
+    } else {
+      Serial.println("Home WiFi not reached (keeps retrying). Use LittleDog for now.");
+    }
+  }
+  if (MDNS.begin(HOSTNAME)) MDNS.addService("http", "tcp", 80);
 
   server.on("/",      []() { server.send_P(200, "text/html", PAGE); });
   server.on("/state", sendState);
@@ -499,9 +614,8 @@ void setup() {
   server.on("/leg",   handleLeg);
   server.begin();
 
-  Serial.print("WiFi: join \""); Serial.print(AP_SSID);
-  Serial.print("\" (password "); Serial.print(AP_PASS);
-  Serial.print("), then open http://"); Serial.println(WiFi.softAPIP());
+  Serial.print("Robot WiFi: join \""); Serial.print(AP_SSID);
+  Serial.print("\" (password in secrets.h), then open http://"); Serial.println(WiFi.softAPIP());
 }
 
 unsigned long lastPing = 0;
@@ -517,7 +631,9 @@ void loop() {
 
   bool obstacleNow = S.obstacle && lastDist > 0 && lastDist <= STOP_CM;
 
-  if (walking && obstacleNow) {
+  // Only forward walking stops for an obstacle in front: backing away and
+  // turning on the spot stay possible.
+  if (walking && moveDir == FORWARD && obstacleNow) {
     if (!blocked) {
       blocked = true;
       centerAll();
@@ -527,7 +643,7 @@ void loop() {
     }
     return;
   }
-  if (blocked && !obstacleNow) { blocked = false; Serial.println("clear -> resume"); }
+  if (blocked && (!obstacleNow || moveDir != FORWARD)) { blocked = false; Serial.println("clear -> resume"); }
 
   if (walking) updateGait();
 }

@@ -31,6 +31,7 @@ kleiner-einfacher-roboter/
 │   ├── pcb/archive/           original and v3 boards
 │   └── body/                  printable STL files: body, legs, cover
 ├── simulation/mujoco/         MuJoCo simulation (in progress)
+├── integrations/xiaozhi/      voice control: talk to a xiaozhi assistant to walk / sit / stop
 ├── docs/                      wiring handoff, learnings, recommendations
 ├── platformio/                UWB positioning: DW3000 anchors + tags, ESP-NOW display node
 └── vl/                        vvvv patches (DW3000, serial port)

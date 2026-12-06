@@ -66,11 +66,22 @@ in place because the legs can't lift).
 
 ### Live tuning from your phone (`little_dog_tuner/`)
 
-Upload `little_dog_tuner`, then on your phone join the WiFi **`LittleDog`**
-(password `littledog`) and open **http://192.168.4.1**. The robot starts standing
-still. From the page you can:
+First copy `little_dog_tuner/secrets.example.h` to `secrets.h` in the same
+folder and fill it in: the password of the robot's own network, and optionally
+your home WiFi. Git ignores `secrets.h`, so the passwords stay on your computer.
 
-- WALK / STOP / CENTER, switch between crawl and trot
+Upload `little_dog_tuner`, then open the page either way:
+
+- **Robot's own WiFi (always on):** join **`LittleDog`** (password from
+  `secrets.h`) and open **http://192.168.4.1**.
+- **Home WiFi (if set in `secrets.h`):** open **http://littledog.local**, or the
+  IP the Serial Monitor prints. The xiaozhi voice bridge
+  ([`../integrations/xiaozhi/`](../integrations/xiaozhi/)) reaches the robot this way.
+
+The robot starts standing still. From the page you can:
+
+- WALK / STOP / CENTER / SIT, plus LEFT / BACK / RIGHT; switch between crawl and trot
+- adjust the sit pose (back legs and front legs sliders)
 - change swing, leg-step time, push time and trot time while it walks
 - trim each leg's center and move single legs back / center / forward
 - turn obstacle-stop and the voice on or off, set the volume
@@ -78,7 +89,11 @@ still. From the page you can:
 
 Sliders are capped (swing at 100, trim at ±40) so a servo can't be driven into its
 end stop. When you find good values, copy them into `little_dog_walk` too.
-The voice blocks the page for a few seconds while it plays.
+The voice blocks the page for a few seconds while it plays. SIT swings the back
+legs forward under the body; moving a sit slider shows the pose, SAVE keeps it.
+LEFT / RIGHT turn on the spot: one side crawls forward while the other crawls
+back. Only forward walking stops at obstacles, so the robot can back away.
+Commands also take a step count, e.g. `/cmd?c=left&n=3` turns three steps and stops.
 
 The `diagnostics/` sketches exist so each subsystem can be verified alone —
 invaluable when something doesn't work (see the learnings doc).

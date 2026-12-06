@@ -19,3 +19,11 @@ build/
 
 # PlatformIO build output
 .pio/
+
+# Secrets: WiFi passwords and the xiaozhi MCP endpoint stay on your computer
+secrets.h
+.env
+
+# Python virtual environments
+.venv/
+__pycache__/
