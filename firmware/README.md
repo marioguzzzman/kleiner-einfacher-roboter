@@ -19,7 +19,7 @@ the custom carrier board **[v4a](../hardware/pcb/v4a/)**.
 |-----------|------|
 | ESP32-C3 SuperMini | MCU (USB-C, 3.3 V logic) |
 | PCA9685 (HW-170) | 16-ch PWM servo driver, I2C @ **0x40** |
-| 4× MS18 micro servos | legs (fore/aft swing) |
+| 4× SG90 180° micro servos (DIYMall 9g) | legs (fore/aft swing); the earlier perfboard build used MS18 |
 | HC-SR04 + 1k/2k divider | distance sensor ("eyes") |
 | MAX98357A + speaker | I2S mono amp — the "voice" |
 | 5 V bench supply (~3 A) | servo power into PCA9685 V+ |
@@ -52,6 +52,7 @@ in place because the legs can't lift).
 | Sketch | Purpose |
 |--------|---------|
 | `little_dog_walk/` | ⭐ main: walk + obstacle-stop + modem voice |
+| `little_dog_tuner/` | same robot, tuned live from your phone over WiFi (see below) |
 | `tests/little_dog_test_1/` | full 5-part test (center → per-leg → trot → distance → chirp) |
 | `tests/little_dog_test_v2/` | flag-based staged test (`TEST_LEGS/DISTANCE/AUDIO`) |
 | `examples/obstacle_stop/` | earlier walk+stop demo with a simple two-tone chirp |
@@ -62,6 +63,22 @@ in place because the legs can't lift).
 | `diagnostics/distance_only/` | HC-SR04 raw pulse + cm |
 | `diagnostics/audio_only/` | amp test + I2S bytes-written diagnostic |
 | `diagnostics/modem_chirp/` | standalone dial-up "voice" for tuning |
+
+### Live tuning from your phone (`little_dog_tuner/`)
+
+Upload `little_dog_tuner`, then on your phone join the WiFi **`LittleDog`**
+(password `littledog`) and open **http://192.168.4.1**. The robot starts standing
+still. From the page you can:
+
+- WALK / STOP / CENTER, switch between crawl and trot
+- change swing, leg-step time, push time and trot time while it walks
+- trim each leg's center and move single legs back / center / forward
+- turn obstacle-stop and the voice on or off, set the volume
+- SAVE the settings to the ESP32 (kept after restart) or RESET to defaults
+
+Sliders are capped (swing at 100, trim at ±40) so a servo can't be driven into its
+end stop. When you find good values, copy them into `little_dog_walk` too.
+The voice blocks the page for a few seconds while it plays.
 
 The `diagnostics/` sketches exist so each subsystem can be verified alone —
 invaluable when something doesn't work (see the learnings doc).
@@ -113,7 +130,7 @@ does nothing until you flash a sketch built with it enabled.
 - MCU **Feather ESP32 V2 → ESP32-C3 SuperMini** (3.3 V logic, native USB-C).
 - I2C moved to **GPIO6/7** (v1 used 21/22); OE left unconnected (onboard pulldown).
 - Added the **MAX98357A "voice"** and the **obstacle-stop** behavior.
-- Servos **MG90S → MS18**; distance echo now through a **1k/2k divider**.
+- Servos **MG90S → MS18** (perfboard) **→ SG90 180°** (v4a robot); distance echo now through a **1k/2k divider**.
 
 ## Status / next
 

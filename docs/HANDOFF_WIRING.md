@@ -13,7 +13,8 @@ Flagship firmware: `little_dog_walk/little_dog_walk.ino` (walk + obstacle-stop +
 - **Servo driver:** PCA9685 (HW-170, 16ch, I2C @ **0x40**)
 - **Distance:** HC-SR04 (5V version) + 1k/2k ECHO divider
 - **Audio:** MAX98357A (I2S mono class-D amp) + 8Ω 0.25W speaker
-- **Actuators:** 4× MS18 micro servos (SG90-class), fore/aft swing
+- **Actuators:** 4× MS18 micro servos (SG90-class), fore/aft swing. *Update 2026-12-06: the v4a
+  robot uses 4× SG90 180° (DIYMall Micro Servo 9g); same pulse range, no code change needed.*
 - **Servo power (bench):** lab supply set to **5.0 V, limit ~3 A**, straight into PCA9685 V+.
   (The XL4005 buck from the earlier plan is currently **BYPASSED** — not in the circuit.)
 

@@ -20,6 +20,7 @@ the top of its folder; older versions live in an `archive/` folder next to it.
 kleiner-einfacher-roboter/
 ├── firmware/                  robot firmware (Arduino, ESP32-C3 SuperMini)
 │   ├── little_dog_walk/       ⭐ main program: walk + obstacle-stop + voice
+│   ├── little_dog_tuner/      same, with live tuning from your phone over WiFi
 │   ├── tests/                 full-robot test sketches
 │   ├── examples/              smaller demos (obstacle_stop)
 │   ├── diagnostics/           one sketch per subsystem (motors, distance, audio, mic…)
@@ -46,7 +47,7 @@ reorganization).
 |---|--------|--------|
 | Folder | [`firmware/archive/v1/`](firmware/archive/v1/) | [`firmware/`](firmware/) |
 | MCU | Adafruit Feather ESP32 V2 | ESP32-C3 SuperMini |
-| Servos | 4× MG90S | 4× MS18 (SG90-class) |
+| Servos | 4× MG90S | 4× SG90 180° (DIYMall Micro Servo 9g); the perfboard build used MS18 |
 | Sensing | HC-SR04 ultrasonic | HC-SR04 ultrasonic (+ 1k/2k echo divider) |
 | Audio | none | MAX98357A I2S amp + speaker ("modem voice") |
 | Behavior | pose-based (sit / wave / walk / lay down) | crawl + obstacle-stop (<10 cm) + voice on stop |
