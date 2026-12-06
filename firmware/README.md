@@ -42,10 +42,12 @@ including the bench supply's negative. See the schematic in [`docs/`](../docs/).
 
 ## Firmware
 
-Flagship program: **`firmware/little_dog_walk/`** — trots via diagonal pairs,
-freezes all legs when an obstacle is within `STOP_CM` (10 cm), and plays the
-modem-handshake voice on the stop edge. Tunables at the top: `g_volume`,
-`SWING`, `STOP_CM`, cadence `delay()`.
+Flagship program: **`firmware/little_dog_walk/`**. Walks with a crawl gait (one
+leg forward at a time, then all four push back slowly), freezes all legs when an
+obstacle is within `STOP_CM` (10 cm), and plays the modem-handshake voice on the
+stop edge. Tunables at the top: `g_volume`, `SWING`, `STOP_CM`, `LEG_STEP_MS`,
+`PUSH_MS`, and `GAIT_CRAWL` (set to 0 for the old diagonal trot, which only rocks
+in place because the legs can't lift).
 
 | Sketch | Purpose |
 |--------|---------|
@@ -55,6 +57,7 @@ modem-handshake voice on the stop edge. Tunables at the top: `g_volume`,
 | `examples/obstacle_stop/` | earlier walk+stop demo with a simple two-tone chirp |
 | `diagnostics/esp32_alive/` | bare MCU sanity + LED blink |
 | `diagnostics/motors_only/` | PCA9685 + servo sweep in isolation |
+| `diagnostics/leg_map/` | one channel at a time, "+" only, held 3 s: find which leg + which way |
 | `diagnostics/hold_center/` | park servos, measure holding current |
 | `diagnostics/distance_only/` | HC-SR04 raw pulse + cm |
 | `diagnostics/audio_only/` | amp test + I2S bytes-written diagnostic |
@@ -114,7 +117,7 @@ does nothing until you flash a sketch built with it enabled.
 
 ## Status / next
 
-Bring-up done. Remaining before a proper directional gait:
-**verify the leg map** (which PCA9685 channel drives which physical leg, and swing
-direction) — run `tests/little_dog_test_1` Part 2 and watch. Then add per-servo
-direction sign + per-leg center trim. See [`docs/HANDOFF_LEARNINGS.md`](../docs/HANDOFF_LEARNINGS.md).
+Bring-up done. Leg map measured with `diagnostics/leg_map`: ch0 = back-left,
+ch1 = back-right, ch2 = front-left, ch3 = front-right; the left servos are mirrored.
+`little_dog_walk` now uses that map (`LEG_DIR`). Next: test the crawl on the floor
+and set per-leg center trim (`LEG_TRIM`) if needed. See [`docs/HANDOFF_LEARNINGS.md`](../docs/HANDOFF_LEARNINGS.md).

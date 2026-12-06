@@ -97,10 +97,19 @@ All live as sibling folders in `C:\Users\mario\Downloads\`.
 - Built the modem "voice" + integrated walk + obstacle-stop + voice.
 
 ## STILL PENDING / NEXT
-- **Leg-map verification (BLOCKING a real gait):** run Part 2 of `little_dog_test_1`
-  and record, for ch0–ch3, which physical leg moves and which way (front/back) first.
-- **Directional gait:** once mapped, add per-servo direction sign (cancel L/R mirror)
-  and per-leg center-trim offsets. Current "trot" is an uncalibrated preview.
+- ~~Leg-map verification~~ **done 2026-12-06** on the v4a board with
+  `diagnostics/leg_map` ("+" = CENTER + offset):
+
+  | Channel | Leg | "+" swings the leg |
+  |---|---|---|
+  | ch0 | back-left  | back |
+  | ch1 | back-right | forward |
+  | ch2 | front-left | back |
+  | ch3 | front-right | forward |
+
+- **Directional gait:** direction signs are now in `little_dog_walk` (`LEG_DIR`), so
+  each diagonal pair swings the same way. Still to do: test on the floor, and fill in
+  per-leg center trim (`LEG_TRIM`) if any leg doesn't stand straight.
 - **Battery + buck:** final untethered unit still needs a power decision (buck back in,
   or a second buck for the ESP32). Not acquired yet.
 - **Bigger speaker** (4Ω 3–5W in an enclosure) is the only real way to get more

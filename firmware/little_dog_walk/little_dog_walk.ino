@@ -1,7 +1,9 @@
 /*
  * LITTLE DOG — walk + obstacle-stop + modem voice
  * ===============================================
- * - Trots continuously (diagonal-pair swing).
+ * - Walks with a CRAWL gait (default): one leg at a time swings forward fast,
+ *   then all four push back together slowly, so the body moves forward.
+ *   Set GAIT_CRAWL to 0 for the old diagonal trot (rocks in place).
  * - If something is within 10 cm of the HC-SR04, ALL legs freeze
  *   and it plays a dial-up modem "handshake" as its voice.
  * - Remove the obstacle and it resumes walking.
@@ -31,8 +33,26 @@
 Adafruit_PWMServoDriver pwm = Adafruit_PWMServoDriver(0x40);
 #define SERVO_FREQ 50
 #define CENTER 307
-#define SWING   60
+#define SWING   60          // leg travel each side of center (PWM ticks)
+
+// ---------- gait ----------
+#define GAIT_CRAWL   1      // 1 = crawl (walks forward), 0 = old trot
+#define LEG_STEP_MS  180    // pause after one leg swings forward (fast move)
+#define PUSH_MS      900    // duration of the slow all-legs push back
+#define PUSH_STEPS   30     // push is split into this many small moves
 #define STOP_CM 10          // obstacle threshold (cm)
+
+// ---------- leg map (measured 2026-12-06 with diagnostics/leg_map) ----------
+// PCA9685 channel of each leg (front = HC-SR04 side)
+const int LEG_BL = 0;
+const int LEG_BR = 1;
+const int LEG_FL = 2;
+const int LEG_FR = 3;
+// Direction per channel: +1 = CENTER + offset swings that leg FORWARD,
+// -1 = it swings it BACK (left servos are mounted mirrored).
+const int LEG_DIR[4]  = { -1, +1, -1, +1 };   // ch0 BL, ch1 BR, ch2 FL, ch3 FR
+// Per-leg center correction in PWM ticks, if a leg doesn't stand straight at CENTER.
+const int LEG_TRIM[4] = {  0,  0,  0,  0 };
 
 // ---------- audio ----------
 #define SAMPLE_RATE 16000
@@ -176,7 +196,14 @@ long distanceCM() {                 // median of 3 pings
 // =====================================================
 //  SERVOS
 // =====================================================
-void centerAll() { for (int c = 0; c < 4; c++) pwm.setPWM(c, 0, CENTER); }
+// forward > 0 swings the leg toward the front, < 0 toward the back, 0 = center
+int legPos[4] = {0, 0, 0, 0};   // current forward offset of each leg
+
+void setLeg(int ch, int forward) {
+  legPos[ch] = forward;
+  pwm.setPWM(ch, 0, CENTER + LEG_TRIM[ch] + LEG_DIR[ch] * forward);
+}
+void centerAll() { for (int c = 0; c < 4; c++) setLeg(c, 0); }
 
 // =====================================================
 void setup() {
@@ -199,7 +226,41 @@ void setup() {
   delay(1000);
 }
 
-int  phase = 0;
+// =====================================================
+//  GAITS  (each call does ONE step, so the obstacle check runs between steps)
+// =====================================================
+// Crawl order: back leg, then the front leg on the same side, then the other side.
+const int CRAWL_ORDER[4] = { LEG_BL, LEG_FL, LEG_BR, LEG_FR };
+int crawlStep = 0;   // 0..3 = swing CRAWL_ORDER[i] forward, 4 = push all back
+
+void crawlOneStep() {
+  if (crawlStep < 4) {
+    // fast: one leg forward while the other three hold the robot in place
+    setLeg(CRAWL_ORDER[crawlStep], SWING);
+    delay(LEG_STEP_MS);
+  } else {
+    // slow: all four legs back together, the feet grip and the body moves forward
+    int from[4];
+    for (int c = 0; c < 4; c++) from[c] = legPos[c];
+    for (int i = 1; i <= PUSH_STEPS; i++) {
+      for (int c = 0; c < 4; c++)
+        setLeg(c, from[c] + (long)(-SWING - from[c]) * i / PUSH_STEPS);
+      delay(PUSH_MS / PUSH_STEPS);
+    }
+  }
+  crawlStep = (crawlStep + 1) % 5;
+}
+
+int phase = 0;
+void trotOneStep() {
+  // diagonal A (BL + FR) swings forward while diagonal B (BR + FL) swings back
+  int s = (phase == 0) ? SWING : -SWING;
+  setLeg(LEG_BL,  s); setLeg(LEG_FR,  s);
+  setLeg(LEG_BR, -s); setLeg(LEG_FL, -s);
+  phase ^= 1;
+  delay(350);
+}
+
 bool wasBlocked = false;
 
 void loop() {
@@ -212,22 +273,19 @@ void loop() {
   if (blocked) {
     Serial.println("-> STOP + voice");
     centerAll();                       // freeze all legs
+    crawlStep = 0;                     // restart the crawl cycle when clear
     if (!wasBlocked) modemHandshake(); // play the voice once, on the stop edge
     wasBlocked = true;
     delay(100);
     return;
   }
 
-  // ---- clear: trot (diagonal pairs) ----
+  // ---- clear: walk ----
   Serial.println("-> WALKING");
   wasBlocked = false;
-  if (phase == 0) {
-    pwm.setPWM(0, 0, CENTER + SWING); pwm.setPWM(3, 0, CENTER + SWING);
-    pwm.setPWM(1, 0, CENTER - SWING); pwm.setPWM(2, 0, CENTER - SWING);
-  } else {
-    pwm.setPWM(0, 0, CENTER - SWING); pwm.setPWM(3, 0, CENTER - SWING);
-    pwm.setPWM(1, 0, CENTER + SWING); pwm.setPWM(2, 0, CENTER + SWING);
-  }
-  phase ^= 1;
-  delay(350);
+#if GAIT_CRAWL
+  crawlOneStep();
+#else
+  trotOneStep();
+#endif
 }

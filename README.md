@@ -49,7 +49,7 @@ reorganization).
 | Servos | 4× MG90S | 4× MS18 (SG90-class) |
 | Sensing | HC-SR04 ultrasonic | HC-SR04 ultrasonic (+ 1k/2k echo divider) |
 | Audio | none | MAX98357A I2S amp + speaker ("modem voice") |
-| Behavior | pose-based (sit / wave / walk / lay down) | trot + obstacle-stop (<10 cm) + voice on stop |
+| Behavior | pose-based (sit / wave / walk / lay down) | crawl + obstacle-stop (<10 cm) + voice on stop |
 | I2C pins | GPIO21/22 | GPIO6/7 |
 | Board | perfboard | custom carrier PCB **v4a** |
 
